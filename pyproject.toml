@@ -14,7 +14,6 @@ requires-python = ">=3.10"
 keywords = [
     "mcp",
     "model-context-protocol",
-    "litellm",
     "reshapr",
     "llm",
     "tokens",
@@ -50,6 +49,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://github.com/Vaishnav88sk/mcp-audit"
+Documentation = "https://github.com/Vaishnav88sk/mcp-audit/blob/main/docs/cli.md"
 Repository = "https://github.com/Vaishnav88sk/mcp-audit"
 Issues = "https://github.com/Vaishnav88sk/mcp-audit/issues"
 
