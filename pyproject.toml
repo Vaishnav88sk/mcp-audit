@@ -3,12 +3,13 @@ requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "reshapr-mcp-audit"
+name = "mcp-audit"
 version = "0.2.0"
-description = "Audit MCP gateways and OpenAPI specs for schema token bloat, LLM ergonomics issues, and cost—with auto-generated reShapr fixes."
+description = "Audit MCP gateways (LiteLLM, Agentgateway, reShapr) and OpenAPI specs for schema token bloat, LLM ergonomics issues, and cost."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
+keywords = ["mcp", "model-context-protocol", "litellm", "reshapr", "llm", "tokens", "audit", "openapi"]
 dependencies = [
     "httpx>=0.27.0",
     "pyyaml>=6.0.0",
@@ -21,11 +22,16 @@ dev = [
     "pytest>=8.0.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Vaishnav88sk/mcp-audit"
+Repository = "https://github.com/Vaishnav88sk/mcp-audit"
+Issues = "https://github.com/Vaishnav88sk/mcp-audit/issues"
+
 [project.scripts]
-reshapr-mcp-audit = "reshapr_mcp_audit.cli:main"
+mcp-audit = "mcp_audit.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/reshapr_mcp_audit"]
+packages = ["src/mcp_audit"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -21,4 +21,4 @@ jobs:
       - name: Run tests
         run: uv run pytest -v
       - name: Smoke check CLI
-        run: uv run reshapr-mcp-audit --version
+        run: uv run mcp-audit --version

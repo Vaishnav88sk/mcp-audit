@@ -7,14 +7,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from reshapr_mcp_audit.auditor import (
+from mcp_audit.auditor import (
     audit_tools,
     compare_reports,
     load_openapi_spec,
 )
-from reshapr_mcp_audit.cli import main as cli_main
-from reshapr_mcp_audit.exporter import export_reshapr_artifacts
-from reshapr_mcp_audit.render import render_compare_markdown, render_report_markdown
+from mcp_audit.cli import main as cli_main
+from mcp_audit.exporter import build_litellm_suggestions, export_reshapr_artifacts
+from mcp_audit.render import render_compare_markdown, render_report_markdown
 
 
 def _slim_tool(name: str = "get_weather") -> dict:
@@ -196,7 +196,7 @@ def test_cli_offline_spec_markdown_and_ci_gate(tmp_path: Path, capsys):
     # Markdown output
     cli_main(["--spec", str(p), "--markdown"])
     md = capsys.readouterr().out
-    assert "## reShapr MCP Token Audit" in md
+    assert "## MCP Token Audit" in md
 
     # Fail CI gate when max-tokens is tiny
     with pytest.raises(SystemExit) as exc:

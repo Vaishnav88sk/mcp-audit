@@ -8,8 +8,8 @@ from pathlib import Path
 
 from rich.console import Console
 
-from reshapr_mcp_audit import __version__
-from reshapr_mcp_audit.auditor import (
+from mcp_audit import __version__
+from mcp_audit.auditor import (
     DEFAULT_PRICE_PER_1M_INPUT,
     DEFAULT_TURNS_PER_DAY,
     AuditReport,
@@ -18,8 +18,8 @@ from reshapr_mcp_audit.auditor import (
     fetch_mcp_tools,
     load_openapi_spec,
 )
-from reshapr_mcp_audit.exporter import export_reshapr_artifacts
-from reshapr_mcp_audit.render import (
+from mcp_audit.exporter import export_reshapr_artifacts
+from mcp_audit.render import (
     render_compare_markdown,
     render_compare_rich,
     render_report_markdown,
@@ -77,7 +77,7 @@ async def _audit_target(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        prog="reshapr-mcp-audit",
+        prog="mcp-audit",
         description="Audit MCP gateways (LiteLLM, Agentgateway, reShapr) or OpenAPI specs for schema token bloat and cost.",
     )
     p.add_argument("url", nargs="?", help="Streamable HTTP MCP endpoint URL (e.g. http://localhost:4000/mcp)")
@@ -112,9 +112,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="CI gate: exit with status 1 if total schema tokens exceed this budget",
     )
     p.add_argument(
+        "--suggest-litellm",
+        action="store_true",
+        help="Print a LiteLLM allowed_tools config snippet to scope bloated MCP servers",
+    )
+    p.add_argument(
         "--suggest-reshapr",
         action="store_true",
-        help="Print tailored reShapr CLI / CustomTools / OutputFilters YAML to fix bloated servers",
+        help="Print tailored reShapr CLI / CustomTools / OutputFilters YAML to shrink bloated schemas & responses",
     )
     p.add_argument(
         "--export-reshapr",
@@ -179,7 +184,12 @@ def main(argv: list[str] | None = None) -> None:
     elif args.markdown:
         print(render_report_markdown(report, top_n=args.top))
     else:
-        render_report_rich(report, top_n=args.top, suggest_reshapr=args.suggest_reshapr)
+        render_report_rich(
+            report,
+            top_n=args.top,
+            suggest_reshapr=args.suggest_reshapr,
+            suggest_litellm=args.suggest_litellm,
+        )
 
     if args.export_reshapr:
         written = export_reshapr_artifacts(report, args.export_reshapr)

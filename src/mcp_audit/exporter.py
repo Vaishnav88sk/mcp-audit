@@ -3,7 +3,25 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from reshapr_mcp_audit.auditor import AuditReport
+from mcp_audit.auditor import AuditReport
+
+
+def build_litellm_suggestions(report: AuditReport) -> str | None:
+    """Build a LiteLLM config snippet to restrict bloated catalogs via allowed_tools or tool_search."""
+    bloated = [s for s in report.servers if "BLOAT_CATALOG" in s.findings or s.severity in ("CRITICAL", "HIGH")]
+    if not bloated:
+        return None
+    lines = [
+        "# Restrict exposed tools per MCP server in litellm_config.yaml",
+        "mcp_servers:",
+    ]
+    for srv in bloated[:2]:
+        sample = [t.short_name for t in report.tools if t.server == srv.name][:3]
+        lines.append(f"  {srv.name}:")
+        lines.append("    allowed_tools:")
+        for op in sample:
+            lines.append(f"      - {op}")
+    return "\n".join(lines) + "\n"
 
 
 def build_reshapr_artifacts(report: AuditReport) -> dict[str, str]:

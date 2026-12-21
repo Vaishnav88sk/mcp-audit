@@ -5,8 +5,8 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
 
-from reshapr_mcp_audit.auditor import AuditReport, CompareReport
-from reshapr_mcp_audit.exporter import build_reshapr_artifacts
+from mcp_audit.auditor import AuditReport, CompareReport
+from mcp_audit.exporter import build_litellm_suggestions, build_reshapr_artifacts
 
 SEVERITY_STYLE = {
     "CRITICAL": "bold red",
@@ -25,7 +25,12 @@ GRADE_STYLE = {
 }
 
 
-def render_report_rich(report: AuditReport, top_n: int, suggest_reshapr: bool) -> None:
+def render_report_rich(
+    report: AuditReport,
+    top_n: int,
+    suggest_reshapr: bool,
+    suggest_litellm: bool = False,
+) -> None:
     console = Console()
     g_style = GRADE_STYLE.get(report.grade, "bold")
     srv_name = report.server_info.get("name", "unknown")
@@ -49,7 +54,7 @@ def render_report_rich(report: AuditReport, top_n: int, suggest_reshapr: bool) -
         f"[bold]Est. Monthly Cost ({report.turns_per_day:,} turns/day):[/bold] {model_line}"
         f"{global_line}"
     )
-    console.print(Panel(header_text, title="reShapr MCP Token Audit", border_style="blue"))
+    console.print(Panel(header_text, title="MCP Token Audit", border_style="blue"))
 
     if report.servers:
         st = Table(title="Per-Server Schema Breakdown", show_lines=False)
@@ -95,6 +100,20 @@ def render_report_rich(report: AuditReport, top_n: int, suggest_reshapr: bool) -
             )
         console.print(tt)
 
+    if suggest_litellm:
+        litellm_snip = build_litellm_suggestions(report)
+        if not litellm_snip:
+            console.print("[bold green]No bloated LiteLLM servers detected![/bold green]")
+        else:
+            console.print("\n[bold cyan]Suggested LiteLLM Config Scoping:[/bold cyan]")
+            console.print(
+                Panel(
+                    Syntax(litellm_snip.rstrip(), "yaml", theme="monokai", word_wrap=True),
+                    title="litellm_config.yaml",
+                    border_style="cyan",
+                )
+            )
+
     if suggest_reshapr:
         artifacts = build_reshapr_artifacts(report)
         if not artifacts:
@@ -104,10 +123,10 @@ def render_report_rich(report: AuditReport, top_n: int, suggest_reshapr: bool) -
             for fname, content in artifacts.items():
                 lang = "yaml" if fname.endswith(".yaml") else "bash"
                 console.print(Panel(Syntax(content.rstrip(), lang, theme="monokai", word_wrap=True), title=fname, border_style="cyan"))
-    elif report.score < 80:
+    elif not suggest_litellm and report.score < 80:
         console.print(
-            "[dim]Tip: run with [bold]--suggest-reshapr[/bold] or [bold]--export-reshapr ./reshapr-fixes[/bold] "
-            "to generate starter CustomTools & OutputFilters YAML.[/dim]"
+            "[dim]Tip: run with [bold]--suggest-litellm[/bold] or [bold]--suggest-reshapr[/bold] "
+            "(or [bold]--export-reshapr ./reshapr-fixes[/bold]) for ready-to-use fixes.[/dim]"
         )
 
 
@@ -146,13 +165,13 @@ def render_compare_rich(cmp: CompareReport) -> None:
             f"[bold green]Saved ${saved:,.2f}[/bold green]" if saved >= 0 else f"[bold red]+${abs(saved):,.2f}[/bold red]",
         )
 
-    console.print(Panel(f"[bold]Before:[/bold] {b.endpoint}\n[bold]After:[/bold]  {a.endpoint}", title="reShapr MCP Compare", border_style="green"))
+    console.print(Panel(f"[bold]Before:[/bold] {b.endpoint}\n[bold]After:[/bold]  {a.endpoint}", title="MCP Compare", border_style="green"))
     console.print(t)
 
 
 def render_report_markdown(report: AuditReport, top_n: int) -> str:
     lines: list[str] = [
-        f"## reShapr MCP Token Audit — Grade **{report.grade}** ({report.score}/100)",
+        f"## MCP Token Audit — Grade **{report.grade}** ({report.score}/100)",
         "",
         f"- **Target:** `{report.endpoint}`",
         f"- **Protocol:** `{report.protocol_version}` | **Tools:** `{report.total_tools}` | **Schema Tokens / Turn:** `{report.total_tokens:,}` ({report.total_bytes:,} bytes)",
@@ -201,7 +220,7 @@ def render_compare_markdown(cmp: CompareReport) -> str:
     b, a = cmp.before, cmp.after
     pct = f"-{cmp.token_reduction_pct:.1f}%" if cmp.token_reduction_pct >= 0 else f"+{abs(cmp.token_reduction_pct):.1f}%"
     lines = [
-        "## reShapr MCP Before vs. After Comparison",
+        "## MCP Before vs. After Comparison",
         "",
         f"- **Before:** `{b.endpoint}`",
         f"- **After:** `{a.endpoint}`",

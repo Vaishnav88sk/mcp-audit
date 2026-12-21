@@ -174,7 +174,7 @@ async def fetch_mcp_tools(
                 "params": {
                     "protocolVersion": "2025-11-25",
                     "capabilities": {},
-                    "clientInfo": {"name": "reshapr-mcp-audit", "version": "0.2.0"},
+                    "clientInfo": {"name": "mcp-audit", "version": "0.2.0"},
                 },
             },
         )
