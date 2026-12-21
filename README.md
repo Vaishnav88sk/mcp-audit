@@ -14,7 +14,7 @@ Every MCP tool definition gets injected into your LLM prompt on **every single t
 
 - Bloated catalogs quietly burn thousands of tokens per turn and degrade tool selection.
 - Undocumented params, `$schema` noise, coercive prompts, and unbounded list tools hurt reliability and blow up runtime context.
-- `mcp-lean` scores your MCP setup across **4 transparent pillars** (`Budget`, `Catalog`, `Ergonomics`, `Safety`) and tells you exactly how to fix it—pure read-only inspection, zero server changes.
+- `mcp-lean` scores your MCP setup across **4 transparent pillars** (`Budget`, `Catalog`, `Ergonomics`, `Safety`), shows **context window %** alongside **uncached vs. 90%-cached API cost**, and explains how to fix every issue—pure read-only inspection, zero server changes.
 
 ---
 
@@ -27,19 +27,20 @@ uvx mcp-lean https://docs.mcp.cloudflare.com/mcp
 ```
 
 ```text
-╭──────────────────────── mcp-lean — MCP Health Audit ─────────────────────────╮
-│ Target: https://docs.mcp.cloudflare.com/mcp                                  │
-│ Server: docs-ai-search 0.5.0  |  Protocol: 2026-07-28                        │
-│ Health Grade: A (89/100)                                                     │
-│   Budget     ██████████ 30/30    Catalog    ██████████ 20/20                 │
-│   Ergonomics ████████░░ 24/30    Safety     ████████░░ 15/20                 │
-│ Catalog Total: 2 tools  |  994 bytes  |  247 schema tokens / turn            │
-│ Est. Monthly API Cost (10,000 turns/day, uncached):                          │
-│   GPT-6.3 Astra: $593/mo | Claude Fable 5.2: $593/mo | Claude Opus 5.5: $296/mo
-│   Gemini 4 Neon: $222/mo | Grok 4.7: $148/mo         | DeepSeek V4 Pro: $49/mo
-│ reShapr Tip: Input schemas are compact, but you can strengthen runtime       │
-│ control with TOON output filters for unbounded responses (--suggest-reshapr).│
-╰──────────────────────────────────────────────────────────────────────────────╯
+╭──────────────────────────── mcp-lean — MCP Health Audit ─────────────────────────────╮
+│ Target: https://docs.mcp.cloudflare.com/mcp                                          │
+│ Server: docs-ai-search 0.5.0  |  Protocol: 2026-07-28                                │
+│ Health Grade: A (89/100)                                                             │
+│   Budget     ██████████ 30/30    Catalog    ██████████ 20/20                         │
+│   Ergonomics ████████░░ 24/30    Safety     ████████░░ 15/20                         │
+│ Catalog Total: 2 tools | 994 bytes | 247 schema tokens / turn (0.12% of 200k context)│
+│ Est. Monthly API Cost (10,000 turns/day — uncached / 90% cached):                    │
+│   GPT-6.3 Astra: $593/mo ($59 cached)   |  Claude Fable 5.2: $593/mo ($59 cached)    │
+│   Claude Opus 5.5: $296/mo ($30 cached) |  Gemini 4 Neon: $222/mo ($22 cached)       │
+│   Grok 4.7: $148/mo ($15 cached)        |  DeepSeek V4 Pro: $49/mo ($5 cached)       │
+│ reShapr Tip: Input schemas are compact, but you can strengthen runtime control       │
+│ with TOON output filters for unbounded responses (--suggest-reshapr).                │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 ---
@@ -59,7 +60,7 @@ uvx mcp-lean --config ~/.cursor/mcp.json
 # Export a self-contained offline visual HTML report
 uvx mcp-lean https://mcp.context7.com/mcp --html report.html
 
-# Compare Before vs. After (HTTP, OpenAPI, or stdio)
+# Compare Before vs. After (HTTP, OpenAPI, GraphQL, gRPC, or stdio)
 uvx mcp-lean --compare https://mcp.context7.com/mcp https://mcp.deepwiki.com/mcp
 
 # Enforce a token budget in CI (exits 1 if exceeded)
