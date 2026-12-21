@@ -61,7 +61,7 @@ Requires Python `3.10+`.
 
 ## What It Checks
 
-- **MCP Health Grade (`A+` to `F`, `0–100`):** Quality score combining token budget, tool catalog sprawl, and schema complexity.
+- **MCP Health Grade (`A+` to `F`, `0–100`):** Transparent 4-pillar score across **Budget (`30`)**, **Catalog (`20`)**, **Ergonomics (`30`)**, and **Safety & Output (`20`)**.
 - **Multi-Model Monthly Cost:** Compares estimated monthly schema spend across **GPT-6.3 Astra**, **Claude Fable 5.2**, **Claude Opus 5.5**, **Gemini 4 Neon**, **Grok 4.7**, and **DeepSeek V4 Pro** (or any custom rate via `--price-per-1m`).
 - **Projected Savings:** Estimates achievable token, grade, and monthly cost reductions with [reShapr](https://github.com/reshaprio/reshapr) catalog scoping and custom tools.
 - **LLM Ergonomics Lints:**
@@ -75,6 +75,10 @@ Requires Python `3.10+`.
 | `AMBIGUOUS_NAMES` | Duplicate short names across servers | Causes cross-server tool collisions in multi-MCP gateways |
 | `OVERLAPPING_DESC` | Duplicate descriptions across tools | Confuses the LLM when deciding which tool to invoke |
 | `UNBOUNDED_LIST` | List/search tool missing pagination params | Risk of dumping huge raw JSON payloads into context |
+| `MISSING_PARAM_DESC` | Tool parameter lacks a `description` | Forces the LLM to guess parameter formats and constraints |
+| `SCHEMA_NOISE` | Redundant `$schema` URI or raw tab/newline bloat | Wastes input tokens on boilerplate with zero LLM value |
+| `MISSING_ANNOTATIONS` | Missing MCP safety hints (`readOnlyHint`, etc.) | Clients can't distinguish safe reads from destructive writes |
+| `COERCIVE_DESC` | Imperative steering (`ALWAYS`/`MUST`/`NEVER`) | Prompt-hijacking / tool-poisoning smell in tool descriptions |
 | `MISSING_DESC` / `LONG_DESC` | Empty or >300-char description | Missing intent or unnecessarily verbose prose |
 
 ---
@@ -119,7 +123,7 @@ uvx mcp-lean --spec ./openapi.yaml --badge
 ### 7. Enforce Token Budgets in GitHub Actions CI
 Use the composite action:
 ```yaml
-- uses: Vaishnav88sk/mcp-audit@v0.1.1
+- uses: Vaishnav88sk/mcp-audit@v0.1.2
   with:
     spec: ./openapi.yaml
     max-tokens: 10000

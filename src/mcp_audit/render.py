@@ -60,6 +60,37 @@ def render_report_rich(
             f"Est. Grade [bold green]{p.projected_grade}[/bold green] | "
             f"Save ~${p.projected_monthly_savings_usd:,.0f}/mo)"
         )
+    elif report.total_tools > 0:
+        has_unbounded = any("UNBOUNDED_LIST" in t.findings for t in report.tools)
+        has_missing_ann = any("MISSING_ANNOTATIONS" in t.findings for t in report.tools)
+        if report.grade == "A+" and not any(t.findings for t in report.tools):
+            proj_line = (
+                "\n[bold green]Already lean (A+)![/bold green] "
+                "Production-ready schema hygiene, safety hints, and token budget."
+            )
+        elif has_unbounded or has_missing_ann:
+            fixes: list[str] = []
+            if has_unbounded:
+                fixes.append("TOON output filters for unbounded responses")
+            if has_missing_ann:
+                fixes.append("governance & safety guardrails")
+            proj_line = (
+                f"\n[bold cyan]reShapr Tip:[/bold cyan] Input schemas are compact, "
+                f"but you can strengthen runtime control with {' + '.join(fixes)} "
+                f"([bold]--export-reshapr ./fixes[/bold])."
+            )
+        else:
+            proj_line = (
+                f"\n[bold green]Lean catalog ({report.grade})![/bold green] "
+                "Minor schema polish opportunities flagged below."
+            )
+
+    bd = report.score_breakdown
+    breakdown_str = (
+        f"Budget {bd.get('budget', 0)}/30 | Catalog {bd.get('catalog', 0)}/20 | "
+        f"Ergonomics {bd.get('ergonomics', 0)}/30 | Safety {bd.get('safety', 0)}/20"
+    )
+
     errors_line = ""
     cfg_errors = report.server_info.get("errors")
     if isinstance(cfg_errors, dict) and cfg_errors:
@@ -68,8 +99,8 @@ def render_report_rich(
 
     header_text = (
         f"[bold]Target:[/bold] {report.endpoint}\n"
-        f"[bold]Server:[/bold] {srv_name} {srv_ver}  |  [bold]Protocol:[/bold] {report.protocol_version}  |  "
-        f"[bold]Health Grade:[/bold] [{g_style}]{report.grade} ({report.score}/100)[/{g_style}]\n"
+        f"[bold]Server:[/bold] {srv_name} {srv_ver}  |  [bold]Protocol:[/bold] {report.protocol_version}\n"
+        f"[bold]Health Grade:[/bold] [{g_style}]{report.grade} ({report.score}/100)[/{g_style}]  [dim]({breakdown_str})[/dim]\n"
         f"[bold]Catalog Total:[/bold] {report.total_tools} tools  |  "
         f"{report.total_bytes:,} bytes  |  [bold yellow]{report.total_tokens:,} schema tokens / turn[/bold yellow]\n"
         f"[bold]Est. Monthly Cost ({report.turns_per_day:,} turns/day):[/bold]\n{model_block}"
@@ -193,10 +224,12 @@ def render_compare_rich(cmp: CompareReport) -> None:
 
 
 def render_report_markdown(report: AuditReport, top_n: int) -> str:
+    bd = report.score_breakdown
     lines: list[str] = [
         f"## mcp-lean — MCP Health Audit — Grade **{report.grade}** ({report.score}/100)",
         "",
         f"- **Target:** `{report.endpoint}`",
+        f"- **Score Breakdown:** Budget `{bd.get('budget', 0)}/30` | Catalog `{bd.get('catalog', 0)}/20` | Ergonomics `{bd.get('ergonomics', 0)}/30` | Safety `{bd.get('safety', 0)}/20`",
         f"- **Protocol:** `{report.protocol_version}` | **Tools:** `{report.total_tools}` | **Schema Tokens / Turn:** `{report.total_tokens:,}` ({report.total_bytes:,} bytes)",
         "- **Est. Monthly Schema Cost** "
         f"({report.turns_per_day:,} turns/day): "
@@ -210,6 +243,16 @@ def render_report_markdown(report: AuditReport, top_n: int) -> str:
             f"- **Projected with reShapr:** `~{p.projected_tokens:,}` tokens/turn "
             f"(**-{p.projected_reduction_pct:.0f}%**, Est. Grade **{p.projected_grade}**, "
             f"save **~${p.projected_monthly_savings_usd:,.2f}/mo**) — run `mcp-lean --export-reshapr ./fixes`"
+        )
+    elif report.grade == "A+" and report.total_tools > 0 and not any(t.findings for t in report.tools):
+        lines.append("- **Status:** Already lean (**A+**) — production-ready schema hygiene and safety controls.")
+    elif report.total_tools > 0 and (
+        any("UNBOUNDED_LIST" in t.findings for t in report.tools)
+        or any("MISSING_ANNOTATIONS" in t.findings for t in report.tools)
+    ):
+        lines.append(
+            "- **reShapr Tip:** Input schemas are compact, but unbounded responses or missing safety controls remain — "
+            "add reShapr `ToolsOutputFilters` (TOON) & governance guardrails (`mcp-lean --export-reshapr ./fixes`)."
         )
     cfg_errors = report.server_info.get("errors")
     if isinstance(cfg_errors, dict) and cfg_errors:
@@ -247,25 +290,6 @@ def render_report_markdown(report: AuditReport, top_n: int) -> str:
             )
 
     return "\n".join(lines)
-
-
-BADGE_COLOR = {
-    "A+": "brightgreen",
-    "A": "green",
-    "B": "yellowgreen",
-    "C": "yellow",
-    "D": "orange",
-    "F": "red",
-}
-
-
-def render_badge_markdown(report: AuditReport) -> str:
-    """Render a shareable Shields.io Markdown badge for READMEs and PRs."""
-    color = BADGE_COLOR.get(report.grade, "lightgrey")
-    tok_label = f"{report.total_tokens / 1000:.1f}k" if report.total_tokens >= 1000 else str(report.total_tokens)
-    message = quote(f"{report.grade} ({tok_label} tokens)", safe="")
-    url = f"https://img.shields.io/badge/MCP%20Health-{message}-{color}"
-    return f"![MCP Health]({url})"
 
 
 def render_compare_markdown(cmp: CompareReport) -> str:

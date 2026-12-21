@@ -16,6 +16,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - name: Install & verify version matches tag
+        run: |
+          uv venv --python 3.12
+          uv pip install -e ".[dev]"
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(uv run python -c 'import mcp_audit; print(mcp_audit.__version__)')"
+          if [[ "$TAG_VERSION" != "$PKG_VERSION" ]]; then
+            echo "Error: tag $GITHUB_REF_NAME does not match __version__ ($PKG_VERSION)" >&2
+            exit 1
+          fi
+      - name: Run linter & tests
+        run: |
+          uv run ruff check src tests
+          uv run pytest -v
       - name: Build distributions
         run: uv build
       - name: Publish to PyPI

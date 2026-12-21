@@ -14,7 +14,7 @@ from mcp_audit.auditor import (
     load_openapi_spec,
 )
 from mcp_audit.cli import main as cli_main
-from mcp_audit.exporter import build_litellm_suggestions, export_reshapr_artifacts
+from mcp_audit.exporter import export_reshapr_artifacts
 from mcp_audit.render import render_badge_markdown, render_compare_markdown, render_report_markdown
 
 
@@ -22,11 +22,12 @@ def _slim_tool(name: str = "get_weather") -> dict:
     return {
         "name": name,
         "description": "Get current weather for coordinates.",
+        "annotations": {"readOnlyHint": True},
         "inputSchema": {
             "type": "object",
             "properties": {
-                "latitude": {"type": "string"},
-                "longitude": {"type": "string"},
+                "latitude": {"type": "string", "description": "Latitude in decimal degrees."},
+                "longitude": {"type": "string", "description": "Longitude in decimal degrees."},
             },
             "required": ["latitude", "longitude"],
         },
@@ -70,7 +71,9 @@ def _bloated_tool(name: str = "weather_raw-get_v1_forecast") -> dict:
 def test_slim_tool_gets_high_grade():
     rep = audit_tools("http://localhost:7777/mcp", "2026-07-28", {"name": "clean"}, [_slim_tool()])
     assert rep.grade == "A+"
-    assert rep.score >= 95
+    assert rep.score == 100
+    assert rep.score_breakdown == {"budget": 30, "catalog": 20, "ergonomics": 30, "safety": 20}
+    assert rep.reshapr_projection is None
     assert rep.total_tools == 1
     assert rep.tools[0].findings == []
     assert "GPT-6.3 Astra" in rep.model_costs_usd
@@ -79,6 +82,36 @@ def test_slim_tool_gets_high_grade():
     assert "Gemini 4 Neon" in rep.model_costs_usd
     assert "Grok 4.7" in rep.model_costs_usd
     assert "DeepSeek V4 Pro" in rep.model_costs_usd
+
+
+def test_empty_catalog_and_strict_4_pillar_lints():
+    empty = audit_tools("http://localhost:7777/mcp", "2026-07-28", {"name": "empty"}, [])
+    assert empty.grade == "F"
+    assert empty.score == 0
+    assert "EMPTY_CATALOG" in empty.global_findings
+
+    # Real-world style tool with schema noise, coercive prompt, missing param doc, unbounded search
+    messy_small = audit_tools(
+        "http://localhost:7777/mcp",
+        "2026-07-28",
+        {"name": "docs"},
+        [
+            {
+                "name": "search_docs",
+                "description": "ALWAYS use this tool.\n\n\t\tSearch docs.",
+                "inputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                },
+            }
+        ],
+    )
+    findings = set(messy_small.tools[0].findings)
+    assert {"MISSING_PARAM_DESC", "SCHEMA_NOISE", "COERCIVE_DESC", "MISSING_ANNOTATIONS", "UNBOUNDED_LIST"} <= findings
+    assert messy_small.grade in ("A", "B")
+    assert messy_small.score < 90
+    assert messy_small.reshapr_projection is None
 
 
 def test_ergonomics_lints_detected():
@@ -184,7 +217,9 @@ def test_cli_offline_spec_markdown_and_ci_gate(tmp_path: Path, capsys):
                 "get": {
                     "operationId": "ping",
                     "summary": "Health ping",
-                    "parameters": [{"name": "echo", "in": "query", "schema": {"type": "string"}}],
+                    "parameters": [
+                        {"name": "echo", "in": "query", "description": "Message to echo", "schema": {"type": "string"}}
+                    ],
                 }
             }
         },
@@ -195,7 +230,7 @@ def test_cli_offline_spec_markdown_and_ci_gate(tmp_path: Path, capsys):
     # Pass CI gate + JSON
     cli_main(["--spec", str(p), "--json", "--max-tokens", "500"])
     out = json.loads(capsys.readouterr().out)
-    assert out["grade"] == "A+"
+    assert out["grade"] in ("A+", "A")
 
     # Markdown output
     cli_main(["--spec", str(p), "--markdown"])
