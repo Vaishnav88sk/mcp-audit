@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from mcp_audit.auditor import (
 )
 from mcp_audit.cli import main as cli_main
 from mcp_audit.exporter import build_litellm_suggestions, export_reshapr_artifacts
-from mcp_audit.render import render_compare_markdown, render_report_markdown
+from mcp_audit.render import render_badge_markdown, render_compare_markdown, render_report_markdown
 
 
 def _slim_tool(name: str = "get_weather") -> dict:
@@ -202,3 +203,131 @@ def test_cli_offline_spec_markdown_and_ci_gate(tmp_path: Path, capsys):
     with pytest.raises(SystemExit) as exc:
         cli_main(["--spec", str(p), "--json", "--max-tokens", "5"])
     assert exc.value.code == 1
+
+
+def test_unbounded_list_overlapping_desc_and_projection(tmp_path: Path):
+    tools = [
+        {
+            "name": "list_orders",
+            "description": "Fetch all customer orders from backend.",
+            "inputSchema": {"type": "object", "properties": {"status": {"type": "string"}}},
+        },
+        {
+            "name": "search_orders",
+            "description": "Fetch all customer orders from backend.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"status": {"type": "string"}, "limit": {"type": "integer"}},
+            },
+        },
+        _bloated_tool("forecast_raw"),
+    ]
+    rep = audit_tools("http://localhost:7777/mcp", "2026-07-28", {"name": "shop"}, tools)
+    by_name = {t.name: t for t in rep.tools}
+
+    assert "UNBOUNDED_LIST" in by_name["list_orders"].findings
+    assert "UNBOUNDED_LIST" not in by_name["search_orders"].findings
+    assert "OVERLAPPING_DESCRIPTIONS" in rep.global_findings
+    assert "OVERLAPPING_DESC" in by_name["list_orders"].findings
+    assert "OVERLAPPING_DESC" in by_name["search_orders"].findings
+
+    assert rep.reshapr_projection is not None
+    assert rep.reshapr_projection.projected_reduction_pct >= 50.0
+    assert "reshapr_projection" in rep.to_dict()
+
+    md = render_report_markdown(rep, top_n=5)
+    assert "Projected with reShapr" in md
+
+    badge = render_badge_markdown(rep)
+    assert badge.startswith("![MCP Health](https://img.shields.io/badge/MCP%20Health-")
+
+    # Unbounded list tool alone still gets output-filters.yaml (TOON)
+    unbounded_only = audit_tools("http://localhost:7777/mcp", "2026-07-28", {"name": "shop"}, [tools[0]])
+    written = export_reshapr_artifacts(unbounded_only, tmp_path / "unbounded")
+    assert {p.name for p in written} == {"output-filters.yaml", "apply.sh"}
+
+
+def test_stdio_and_mcp_config_audit(tmp_path: Path, capsys):
+    mock_server = tmp_path / "mock_mcp.py"
+    mock_server.write_text(
+        """
+import json, sys
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method == "initialize":
+        print("non-json startup banner", flush=True)
+        resp = {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": "2025-11-25",
+                "serverInfo": {"name": "mock-stdio", "version": "0.1"},
+            },
+        }
+        print(json.dumps(resp), flush=True)
+    elif method == "tools/list":
+        cursor = (msg.get("params") or {}).get("cursor")
+        if not cursor:
+            resp = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "tools": [{
+                        "name": "list_files",
+                        "description": "List files in directory.",
+                        "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}},
+                    }],
+                    "nextCursor": "page2",
+                },
+            }
+        else:
+            resp = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "tools": [{
+                        "name": "read_file",
+                        "description": "Read a single file.",
+                        "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}},
+                    }],
+                },
+            }
+        print(json.dumps(resp), flush=True)
+""",
+        encoding="utf-8",
+    )
+
+    # 1. Direct --stdio CLI test
+    cli_main(["--stdio", f"{sys.executable} {mock_server}", "--json"])
+    out = json.loads(capsys.readouterr().out)
+    assert "(stdio)" in out["protocol_version"]
+    assert out["total_tools"] == 2
+    assert {t["name"] for t in out["tools"]} == {"list_files", "read_file"}
+
+    # 2. --config mcp.json test (with one active + one disabled server)
+    cfg = {
+        "mcpServers": {
+            "localfs": {"command": sys.executable, "args": [str(mock_server)]},
+            "ignored": {"command": "does-not-exist", "disabled": True},
+        }
+    }
+    cfg_path = tmp_path / "mcp.json"
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+
+    cli_main(["--config", str(cfg_path), "--json"])
+    cfg_out = json.loads(capsys.readouterr().out)
+    assert cfg_out["protocol_version"] == "mcp-config"
+    assert cfg_out["total_tools"] == 2
+    assert cfg_out["servers"][0]["name"] == "localfs"
+
+    # 3. --badge CLI output
+    cli_main(["--config", str(cfg_path), "--badge"])
+    badge_out = capsys.readouterr().out.strip()
+    assert badge_out.startswith("![MCP Health](https://img.shields.io/badge/MCP%20Health-")
+

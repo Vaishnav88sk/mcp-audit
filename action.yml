@@ -1,0 +1,81 @@
+name: "mcp-lean — MCP Token Audit"
+description: "Audit MCP servers or OpenAPI specs for schema token bloat, LLM ergonomics issues, and enforce token budgets in CI."
+branding:
+  icon: "activity"
+  color: "blue"
+
+inputs:
+  url:
+    description: "Streamable HTTP MCP endpoint URL"
+    required: false
+  spec:
+    description: "OpenAPI YAML/JSON file path or URL"
+    required: false
+  stdio:
+    description: "Local stdio MCP server command"
+    required: false
+  config:
+    description: "Path to Claude Desktop / Cursor / VS Code mcp.json config"
+    required: false
+  max-tokens:
+    description: "Fail the workflow if total schema tokens exceed this budget"
+    required: false
+  litellm-key:
+    description: "Optional LiteLLM API key"
+    required: false
+  reshapr-key:
+    description: "Optional reShapr API key"
+    required: false
+  bearer:
+    description: "Optional Bearer token"
+    required: false
+  summary:
+    description: "Write Markdown audit report to GITHUB_STEP_SUMMARY (true/false)"
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v5
+
+    - name: Run mcp-lean
+      shell: bash
+      env:
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_SPEC: ${{ inputs.spec }}
+        INPUT_STDIO: ${{ inputs.stdio }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_MAX_TOKENS: ${{ inputs.max-tokens }}
+        INPUT_LITELLM_KEY: ${{ inputs.litellm-key }}
+        INPUT_RESHAPR_KEY: ${{ inputs.reshapr-key }}
+        INPUT_BEARER: ${{ inputs.bearer }}
+        INPUT_SUMMARY: ${{ inputs.summary }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [[ -n "$INPUT_SPEC" ]]; then
+          args+=(--spec "$INPUT_SPEC")
+        elif [[ -n "$INPUT_STDIO" ]]; then
+          args+=(--stdio "$INPUT_STDIO")
+        elif [[ -n "$INPUT_CONFIG" ]]; then
+          args+=(--config "$INPUT_CONFIG")
+        elif [[ -n "$INPUT_URL" ]]; then
+          args+=("$INPUT_URL")
+        else
+          echo "Error: set one of url, spec, stdio, or config." >&2
+          exit 2
+        fi
+
+        [[ -n "$INPUT_MAX_TOKENS" ]] && args+=(--max-tokens "$INPUT_MAX_TOKENS")
+        [[ -n "$INPUT_LITELLM_KEY" ]] && args+=(--litellm-key "$INPUT_LITELLM_KEY")
+        [[ -n "$INPUT_RESHAPR_KEY" ]] && args+=(--reshapr-key "$INPUT_RESHAPR_KEY")
+        [[ -n "$INPUT_BEARER" ]] && args+=(--bearer "$INPUT_BEARER")
+
+        if [[ "$INPUT_SUMMARY" == "true" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          args+=(--markdown)
+          uvx --from "${{ github.action_path }}" mcp-lean "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          uvx --from "${{ github.action_path }}" mcp-lean "${args[@]}"
+        fi

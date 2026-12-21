@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import re
+import shlex
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +13,8 @@ from typing import Any
 import httpx
 import tiktoken
 import yaml
+
+from mcp_audit import __version__
 
 DEFAULT_PRICE_PER_1M_INPUT = 2.50
 DEFAULT_TURNS_PER_DAY = 10_000
@@ -21,6 +26,55 @@ MODEL_PRICES_PER_1M: dict[str, float] = {
 }
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
+
+LIST_TOOL_WORDS = {"list", "search", "find", "query"}
+PAGINATION_PARAMS = {
+    "limit",
+    "page",
+    "pagesize",
+    "page_size",
+    "perpage",
+    "per_page",
+    "offset",
+    "cursor",
+    "top",
+    "maxresults",
+    "max_results",
+    "count",
+    "size",
+    "first",
+    "last",
+    "take",
+    "skip",
+    "after",
+    "before",
+    "nexttoken",
+    "next_token",
+    "pagetoken",
+    "page_token",
+}
+
+
+@dataclass
+class ReshaprProjection:
+    projected_tools: int
+    projected_tokens: int
+    projected_reduction_pct: float
+    projected_score: int
+    projected_grade: str
+    projected_monthly_savings_usd: float
+    model_savings_usd: dict[str, float]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "projected_tools": self.projected_tools,
+            "projected_tokens": self.projected_tokens,
+            "projected_reduction_pct": round(self.projected_reduction_pct, 1),
+            "projected_score": self.projected_score,
+            "projected_grade": self.projected_grade,
+            "projected_monthly_savings_usd": round(self.projected_monthly_savings_usd, 2),
+            "model_savings_usd": {k: round(v, 2) for k, v in self.model_savings_usd.items()},
+        }
 
 
 @dataclass
@@ -67,9 +121,10 @@ class AuditReport:
     global_findings: list[str]
     servers: list[ServerAudit]
     tools: list[ToolAudit]
+    reshapr_projection: ReshaprProjection | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "endpoint": self.endpoint,
             "protocol_version": self.protocol_version,
             "server_info": self.server_info,
@@ -86,6 +141,9 @@ class AuditReport:
             "servers": [s.__dict__ for s in self.servers],
             "tools": [t.__dict__ for t in self.tools],
         }
+        if self.reshapr_projection is not None:
+            data["reshapr_projection"] = self.reshapr_projection.to_dict()
+        return data
 
 
 @dataclass
@@ -174,7 +232,7 @@ async def fetch_mcp_tools(
                 "params": {
                     "protocolVersion": "2025-11-25",
                     "capabilities": {},
-                    "clientInfo": {"name": "mcp-audit", "version": "0.2.0"},
+                    "clientInfo": {"name": "mcp-lean", "version": __version__},
                 },
             },
         )
@@ -262,6 +320,182 @@ async def _list_all_pages_stateless(
         if not cursor:
             break
     return tools
+
+
+async def fetch_mcp_tools_stdio(
+    command: str | list[str],
+    env: dict[str, str] | None = None,
+    timeout: float = 30.0,
+) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
+    """Spawn a local stdio MCP server, run initialize + tools/list, and cleanly terminate it."""
+    argv = shlex.split(command) if isinstance(command, str) else list(command)
+    if not argv:
+        raise ValueError("Empty stdio command.")
+
+    run_env = os.environ.copy()
+    if env:
+        run_env.update({str(k): str(v) for k, v in env.items()})
+
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=run_env,
+    )
+    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+
+    async def _send(payload: dict[str, Any]) -> None:
+        raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        proc.stdin.write(raw)
+        await proc.stdin.drain()
+
+    async def _recv(expected_id: int) -> dict[str, Any]:
+        while True:
+            line = await asyncio.wait_for(proc.stdout.readline(), timeout=timeout)
+            if not line:
+                stderr_bytes = b""
+                try:
+                    stderr_bytes = await asyncio.wait_for(proc.stderr.read(4096), timeout=1.0)
+                except Exception:
+                    pass
+                err_msg = stderr_bytes.decode("utf-8", errors="replace").strip()
+                detail = f": {err_msg}" if err_msg else ""
+                raise RuntimeError(f"stdio MCP server exited before responding{detail}")
+            text = line.decode("utf-8", errors="replace").strip()
+            if not text:
+                continue
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict) and data.get("id") == expected_id:
+                return data
+
+    try:
+        await _send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "mcp-lean", "version": __version__},
+                },
+            }
+        )
+        init_data = await _recv(1)
+        if "error" in init_data:
+            raise RuntimeError(f"stdio MCP initialize failed: {init_data['error']}")
+        init_res = init_data.get("result") or {}
+        proto = f"{init_res.get('protocolVersion', '2025-11-25')} (stdio)"
+        srv_info = init_res.get("serverInfo") or {"name": Path(argv[0]).name}
+
+        await _send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+
+        tools: list[dict[str, Any]] = []
+        cursor: str | None = None
+        req_id = 2
+        while True:
+            params: dict[str, Any] = {}
+            if cursor:
+                params["cursor"] = cursor
+            await _send({"jsonrpc": "2.0", "id": req_id, "method": "tools/list", "params": params})
+            list_data = await _recv(req_id)
+            if "error" in list_data:
+                raise RuntimeError(f"stdio MCP tools/list failed: {list_data['error']}")
+            res = list_data.get("result") or {}
+            tools.extend(res.get("tools") or [])
+            cursor = res.get("nextCursor")
+            req_id += 1
+            if not cursor:
+                break
+
+        return proto, srv_info, tools
+    finally:
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+        if proc.returncode is None:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+
+
+async def load_mcp_config(
+    config_path: str,
+    timeout: float = 30.0,
+) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
+    """Audit all MCP servers defined in a Claude Desktop, Cursor, or VS Code mcp.json file."""
+    path = Path(config_path).expanduser()
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"'{config_path}' must be a JSON object.")
+
+    servers_map = (
+        doc.get("mcpServers")
+        or doc.get("servers")
+        or ((doc.get("mcp") or {}).get("servers") if isinstance(doc.get("mcp"), dict) else None)
+    )
+    if not isinstance(servers_map, dict) or not servers_map:
+        raise ValueError(
+            f"No MCP servers found in '{config_path}' (expected 'mcpServers' or 'servers' object)."
+        )
+
+    all_tools: list[dict[str, Any]] = []
+    errors: dict[str, str] = {}
+    succeeded = 0
+    total = 0
+
+    for srv_name, cfg in servers_map.items():
+        if not isinstance(cfg, dict) or cfg.get("disabled") is True:
+            continue
+        total += 1
+        try:
+            if cfg.get("command"):
+                args = cfg.get("args") or []
+                cmd = [str(cfg["command"]), *(str(a) for a in args)]
+                env = cfg.get("env") if isinstance(cfg.get("env"), dict) else None
+                _, _, srv_tools = await fetch_mcp_tools_stdio(cmd, env=env, timeout=timeout)
+            elif cfg.get("url") or cfg.get("serverUrl"):
+                url = str(cfg.get("url") or cfg.get("serverUrl"))
+                hdrs = {str(k): str(v) for k, v in (cfg.get("headers") or {}).items()}
+                _, _, srv_tools = await fetch_mcp_tools(url, hdrs, timeout=timeout)
+            else:
+                errors[srv_name] = "missing 'command' or 'url'"
+                continue
+
+            for t in srv_tools:
+                t_copy = dict(t)
+                raw_name = str(t_copy.get("name") or "")
+                if not raw_name.startswith((f"{srv_name}__", f"{srv_name}-")):
+                    t_copy["name"] = f"{srv_name}__{raw_name}"
+                all_tools.append(t_copy)
+            succeeded += 1
+        except Exception as exc:
+            errors[srv_name] = str(exc)
+
+    if total == 0:
+        raise ValueError(f"All servers in '{config_path}' are disabled or invalid.")
+    if succeeded == 0:
+        summary = "; ".join(f"{k}: {v}" for k, v in errors.items())
+        raise RuntimeError(f"Failed to audit any server from '{config_path}' ({summary})")
+
+    server_info: dict[str, Any] = {
+        "name": f"mcp-config ({path.name})",
+        "version": f"{succeeded}/{total} servers",
+    }
+    if errors:
+        server_info["errors"] = errors
+    return "mcp-config", server_info, all_tools
 
 
 def _resolve_ref(doc: dict[str, Any], node: Any, seen: set[str] | None = None) -> Any:
@@ -458,6 +692,11 @@ def _compute_score_and_grade(
 
     if "AMBIGUOUS_NAMES" in global_findings:
         score -= 8
+    if "OVERLAPPING_DESCRIPTIONS" in global_findings:
+        score -= 5
+
+    unbounded = sum(1 for t in tools if "UNBOUNDED_LIST" in t.findings)
+    score -= min(6, unbounded * 2)
 
     if any(s.severity == "CRITICAL" for s in servers):
         score = min(score, 55)
@@ -480,6 +719,65 @@ def _compute_score_and_grade(
     return score, grade
 
 
+def _is_unbounded_list_tool(short_name: str, param_names: list[str]) -> bool:
+    tokens = re.findall(r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", short_name).lower())
+    looks_like_list = bool(tokens and (tokens[0] in LIST_TOOL_WORDS or any(w in LIST_TOOL_WORDS for w in tokens)))
+    if not looks_like_list and not short_name.lower().startswith("get_all"):
+        return False
+    lower_params = {p.lower() for p in param_names}
+    return not bool(lower_params & PAGINATION_PARAMS)
+
+
+def _normalize_desc(desc: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", "", desc.lower())).strip()
+
+
+def _compute_reshapr_projection(
+    total_tokens: int,
+    by_server: dict[str, list[ToolAudit]],
+    turns_per_day: int,
+    price_per_1m: float,
+    current_cost: float,
+    current_model_costs: dict[str, float],
+) -> ReshaprProjection | None:
+    """Estimate achievable token & cost reduction using reShapr catalog scoping + CustomTools."""
+    if total_tokens <= 0:
+        return None
+
+    projected_tools = 0
+    projected_tokens = 0
+    for srv_tools in by_server.values():
+        kept = sorted(srv_tools, key=lambda t: t.schema_tokens)[: min(len(srv_tools), 8)]
+        projected_tools += len(kept)
+        for t in kept:
+            if any(f in t.findings for f in ("BLOAT_SCHEMA", "HUGE_ENUM", "DEEP_NESTING")):
+                projected_tokens += min(t.schema_tokens, 95)
+            else:
+                projected_tokens += t.schema_tokens
+
+    if projected_tokens >= total_tokens:
+        return None
+    reduction_pct = (total_tokens - projected_tokens) / total_tokens * 100.0
+    if reduction_pct < 15.0:
+        return None
+
+    proj_score, proj_grade = _compute_score_and_grade(projected_tokens, projected_tools, [], [], [])
+    proj_cost = _estimate_monthly_cost(projected_tokens, turns_per_day, price_per_1m)
+    model_savings = {
+        m: max(0.0, current_model_costs[m] - _estimate_monthly_cost(projected_tokens, turns_per_day, p))
+        for m, p in MODEL_PRICES_PER_1M.items()
+    }
+    return ReshaprProjection(
+        projected_tools=projected_tools,
+        projected_tokens=projected_tokens,
+        projected_reduction_pct=reduction_pct,
+        projected_score=proj_score,
+        projected_grade=proj_grade,
+        projected_monthly_savings_usd=max(0.0, current_cost - proj_cost),
+        model_savings_usd=model_savings,
+    )
+
+
 def audit_tools(
     endpoint: str,
     protocol_version: str,
@@ -492,9 +790,12 @@ def audit_tools(
 
     srv_name_hint = str(server_info.get("name", "")).lower()
     hyphen_prefixes = {t["name"].split("-", 1)[0] for t in raw_tools if "-" in t.get("name", "")}
+    has_dunder_prefix = any("__" in t.get("name", "") for t in raw_tools)
     is_gateway = (
         "litellm" in srv_name_hint
         or "gateway" in srv_name_hint
+        or "mcp-config" in srv_name_hint
+        or has_dunder_prefix
         or (len(raw_tools) > 1 and len(hyphen_prefixes) >= 2)
     )
 
@@ -531,6 +832,8 @@ def audit_tools(
             findings.append("MISSING_DESC")
         elif len(desc) > 300:
             findings.append("LONG_DESC")
+        if _is_unbounded_list_tool(short_name, [str(k) for k in props.keys()]):
+            findings.append("UNBOUNDED_LIST")
 
         ta = ToolAudit(
             name=name,
@@ -560,6 +863,16 @@ def audit_tools(
                 if ta.short_name in dup_shorts and "AMBIGUOUS_NAME" not in ta.findings:
                     ta.findings.append("AMBIGUOUS_NAME")
 
+    # Detect duplicate / overlapping tool descriptions that confuse LLM tool selection
+    norm_descs = [_normalize_desc(t.description) for t in tool_audits]
+    desc_counts = Counter(d for d in norm_descs if len(d) >= 15)
+    dup_descs = {d for d, c in desc_counts.items() if c > 1}
+    if dup_descs:
+        global_findings.append("OVERLAPPING_DESCRIPTIONS")
+        for ta, nd in zip(tool_audits, norm_descs):
+            if nd in dup_descs and "OVERLAPPING_DESC" not in ta.findings:
+                ta.findings.append("OVERLAPPING_DESC")
+
     server_audits: list[ServerAudit] = []
     for srv_name, srv_tools in by_server.items():
         s_bytes = sum(t.schema_bytes for t in srv_tools)
@@ -574,6 +887,8 @@ def audit_tools(
             s_findings.append("HUGE_ENUM")
         if any("DEEP_NESTING" in t.findings for t in srv_tools):
             s_findings.append("DEEP_NESTING")
+        if any("UNBOUNDED_LIST" in t.findings for t in srv_tools):
+            s_findings.append("UNBOUNDED_LIST")
 
         if s_tokens >= 10_000 or len(srv_tools) > 50:
             severity = "CRITICAL"
@@ -609,6 +924,14 @@ def audit_tools(
     score, grade = _compute_score_and_grade(
         total_tokens, len(tool_audits), server_audits, tool_audits, global_findings
     )
+    projection = _compute_reshapr_projection(
+        total_tokens=total_tokens,
+        by_server=by_server,
+        turns_per_day=turns_per_day,
+        price_per_1m=price_per_1m,
+        current_cost=total_cost,
+        current_model_costs=model_costs,
+    )
 
     return AuditReport(
         endpoint=endpoint,
@@ -626,6 +949,7 @@ def audit_tools(
         global_findings=global_findings,
         servers=server_audits,
         tools=tool_audits,
+        reshapr_projection=projection,
     )
 
 

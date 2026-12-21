@@ -16,10 +16,13 @@ from mcp_audit.auditor import (
     audit_tools,
     compare_reports,
     fetch_mcp_tools,
+    fetch_mcp_tools_stdio,
+    load_mcp_config,
     load_openapi_spec,
 )
 from mcp_audit.exporter import export_reshapr_artifacts
 from mcp_audit.render import (
+    render_badge_markdown,
     render_compare_markdown,
     render_compare_rich,
     render_report_markdown,
@@ -59,14 +62,23 @@ async def _audit_target(
     turns_per_day: int,
     price_per_1m: float,
     timeout: float,
-    force_spec: bool = False,
+    mode: str = "auto",
 ) -> AuditReport:
-    if force_spec or _is_spec_target(target):
+    if mode == "stdio" or target.startswith("stdio:"):
+        cmd = target[6:].strip() if target.startswith("stdio:") else target
+        proto, srv_info, raw_tools = await fetch_mcp_tools_stdio(cmd, timeout=timeout)
+        endpoint = f"stdio:{cmd}"
+    elif mode == "config":
+        proto, srv_info, raw_tools = await load_mcp_config(target, timeout=timeout)
+        endpoint = target
+    elif mode == "spec" or _is_spec_target(target):
         proto, srv_info, raw_tools = await load_openapi_spec(target, timeout=timeout)
+        endpoint = target
     else:
         proto, srv_info, raw_tools = await fetch_mcp_tools(target, headers, timeout=timeout)
+        endpoint = target
     return audit_tools(
-        endpoint=target,
+        endpoint=endpoint,
         protocol_version=proto,
         server_info=srv_info,
         raw_tools=raw_tools,
@@ -77,16 +89,26 @@ async def _audit_target(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        prog="mcp-audit",
-        description="Audit MCP gateways (LiteLLM, Agentgateway, reShapr) or OpenAPI specs for schema token bloat and cost.",
+        prog="mcp-lean",
+        description="Audit MCP servers (HTTP, stdio, mcp.json) or OpenAPI specs for schema token bloat and cost.",
     )
     p.add_argument("url", nargs="?", help="Streamable HTTP MCP endpoint URL (e.g. http://localhost:4000/mcp)")
     p.add_argument("--spec", help="Audit an OpenAPI YAML/JSON file or URL offline (no running MCP server needed)")
     p.add_argument(
+        "--stdio",
+        metavar="CMD",
+        help="Audit a local stdio MCP server command (e.g. 'npx -y @modelcontextprotocol/server-filesystem /tmp')",
+    )
+    p.add_argument(
+        "--config",
+        metavar="PATH",
+        help="Audit all MCP servers in a Claude Desktop, Cursor, or VS Code mcp.json config file",
+    )
+    p.add_argument(
         "--compare",
         nargs=2,
         metavar=("BEFORE", "AFTER"),
-        help="Compare two MCP endpoints or OpenAPI specs side by side (Before vs. After)",
+        help="Compare two MCP endpoints, OpenAPI specs, or stdio:<cmd> targets side by side",
     )
     p.add_argument("--litellm-key", help="LiteLLM API key (sent as x-litellm-api-key: Bearer <key>)")
     p.add_argument("--reshapr-key", help="reShapr API key (sent as x-reshapr-key: <key>)")
@@ -127,6 +149,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Write generated custom-tools.yaml, output-filters.yaml, and apply.sh into DIR",
     )
     p.add_argument("--markdown", action="store_true", help="Output GitHub-flavored Markdown report (great for PR summaries)")
+    p.add_argument("--badge", action="store_true", help="Output a shareable Shields.io Markdown health badge")
     p.add_argument("--json", action="store_true", dest="as_json", help="Output machine-readable JSON")
     p.add_argument("--timeout", type=float, default=30.0, help="HTTP request timeout in seconds (default: 30)")
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
@@ -136,8 +159,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
 
-    if not args.compare and not args.spec and not args.url:
-        print("Error: provide an MCP URL, --spec <file-or-url>, or --compare <before> <after>.", file=sys.stderr)
+    if not any((args.compare, args.spec, args.stdio, args.config, args.url)):
+        print(
+            "Error: provide an MCP URL, --spec <file>, --stdio <cmd>, --config <mcp.json>, or --compare <before> <after>.",
+            file=sys.stderr,
+        )
         sys.exit(2)
 
     try:
@@ -164,7 +190,15 @@ def main(argv: list[str] | None = None) -> None:
                 sys.exit(1)
             return
 
-        target = args.spec or args.url
+        if args.stdio:
+            target, mode = args.stdio, "stdio"
+        elif args.config:
+            target, mode = args.config, "config"
+        elif args.spec:
+            target, mode = args.spec, "spec"
+        else:
+            target, mode = args.url, "auto"
+
         report = asyncio.run(
             _audit_target(
                 target=target,
@@ -172,7 +206,7 @@ def main(argv: list[str] | None = None) -> None:
                 turns_per_day=args.turns_per_day,
                 price_per_1m=args.price_per_1m,
                 timeout=args.timeout,
-                force_spec=bool(args.spec),
+                mode=mode,
             )
         )
     except Exception as exc:
@@ -181,6 +215,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.as_json:
         print(json.dumps(report.to_dict(), indent=2))
+    elif args.badge:
+        print(render_badge_markdown(report))
     elif args.markdown:
         print(render_report_markdown(report, top_n=args.top))
     else:

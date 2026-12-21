@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.syntax import Syntax
@@ -44,6 +46,20 @@ def render_report_rich(
         if report.global_findings
         else ""
     )
+    proj_line = ""
+    if report.reshapr_projection:
+        p = report.reshapr_projection
+        proj_line = (
+            f"\n[bold green]Projected with reShapr:[/bold green] ~{p.projected_tokens:,} tokens/turn "
+            f"([bold green]-{p.projected_reduction_pct:.0f}%[/bold green] | "
+            f"Est. Grade [bold green]{p.projected_grade}[/bold green] | "
+            f"Save ~${p.projected_monthly_savings_usd:,.0f}/mo)"
+        )
+    errors_line = ""
+    cfg_errors = report.server_info.get("errors")
+    if isinstance(cfg_errors, dict) and cfg_errors:
+        err_summary = "; ".join(f"{k} ({v})" for k, v in cfg_errors.items())
+        errors_line = f"\n[bold red]Skipped Servers:[/bold red] {err_summary}"
 
     header_text = (
         f"[bold]Target:[/bold] {report.endpoint}\n"
@@ -52,7 +68,9 @@ def render_report_rich(
         f"[bold]Catalog Total:[/bold] {report.total_tools} tools  |  "
         f"{report.total_bytes:,} bytes  |  [bold yellow]{report.total_tokens:,} schema tokens / turn[/bold yellow]\n"
         f"[bold]Est. Monthly Cost ({report.turns_per_day:,} turns/day):[/bold] {model_line}"
+        f"{proj_line}"
         f"{global_line}"
+        f"{errors_line}"
     )
     console.print(Panel(header_text, title="MCP Token Audit", border_style="blue"))
 
@@ -181,6 +199,16 @@ def render_report_markdown(report: AuditReport, top_n: int) -> str:
     ]
     if report.global_findings:
         lines.append(f"- **Warnings:** `{', '.join(report.global_findings)}`")
+    if report.reshapr_projection:
+        p = report.reshapr_projection
+        lines.append(
+            f"- **Projected with reShapr:** `~{p.projected_tokens:,}` tokens/turn "
+            f"(**-{p.projected_reduction_pct:.0f}%**, Est. Grade **{p.projected_grade}**, "
+            f"save **~${p.projected_monthly_savings_usd:,.2f}/mo**) — run `mcp-lean --export-reshapr ./fixes`"
+        )
+    cfg_errors = report.server_info.get("errors")
+    if isinstance(cfg_errors, dict) and cfg_errors:
+        lines.append("- **Skipped Servers:** " + "; ".join(f"`{k}` ({v})" for k, v in cfg_errors.items()))
 
     lines.extend(
         [
@@ -216,6 +244,25 @@ def render_report_markdown(report: AuditReport, top_n: int) -> str:
     return "\n".join(lines)
 
 
+BADGE_COLOR = {
+    "A+": "brightgreen",
+    "A": "green",
+    "B": "yellowgreen",
+    "C": "yellow",
+    "D": "orange",
+    "F": "red",
+}
+
+
+def render_badge_markdown(report: AuditReport) -> str:
+    """Render a shareable Shields.io Markdown badge for READMEs and PRs."""
+    color = BADGE_COLOR.get(report.grade, "lightgrey")
+    tok_label = f"{report.total_tokens / 1000:.1f}k" if report.total_tokens >= 1000 else str(report.total_tokens)
+    message = quote(f"{report.grade} ({tok_label} tokens)", safe="")
+    url = f"https://img.shields.io/badge/MCP%20Health-{message}-{color}"
+    return f"![MCP Health]({url})"
+
+
 def render_compare_markdown(cmp: CompareReport) -> str:
     b, a = cmp.before, cmp.after
     pct = f"-{cmp.token_reduction_pct:.1f}%" if cmp.token_reduction_pct >= 0 else f"+{abs(cmp.token_reduction_pct):.1f}%"
@@ -238,3 +285,22 @@ def render_compare_markdown(cmp: CompareReport) -> str:
             f"| Est. {model} / Mo | ${b.model_costs_usd[model]:,.2f} | ${a.model_costs_usd[model]:,.2f} | {change} |"
         )
     return "\n".join(lines)
+
+
+BADGE_COLOR = {
+    "A+": "brightgreen",
+    "A": "green",
+    "B": "yellowgreen",
+    "C": "yellow",
+    "D": "orange",
+    "F": "red",
+}
+
+
+def render_badge_markdown(report: AuditReport) -> str:
+    """Render a shareable Shields.io Markdown badge for READMEs and PRs."""
+    color = BADGE_COLOR.get(report.grade, "lightgrey")
+    tok_label = f"{report.total_tokens / 1000:.1f}k" if report.total_tokens >= 1000 else str(report.total_tokens)
+    message = quote(f"{report.grade} ({tok_label} tokens)", safe="")
+    url = f"https://img.shields.io/badge/MCP%20Health-{message}-{color}"
+    return f"![MCP Health]({url})"

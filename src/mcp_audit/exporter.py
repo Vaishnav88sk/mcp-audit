@@ -51,6 +51,8 @@ def build_reshapr_artifacts(report: AuditReport) -> dict[str, str]:
         t for t in report.tools
         if any(f in t.findings for f in ("BLOAT_SCHEMA", "HUGE_ENUM", "DEEP_NESTING"))
     ]
+    unbounded_tools = [t for t in report.tools if "UNBOUNDED_LIST" in t.findings]
+
     if bloated_tools:
         top = bloated_tools[0]
         svc_name = (
@@ -87,6 +89,19 @@ def build_reshapr_artifacts(report: AuditReport) -> dict[str, str]:
         )
         files["custom-tools.yaml"] = custom_yaml
 
+    filter_targets = bloated_tools[:1] + [t for t in unbounded_tools if t not in bloated_tools[:1]][:2]
+    if filter_targets:
+        anchor = filter_targets[0]
+        svc_name = (
+            report.server_info.get("name", "my-service")
+            if anchor.server == "default"
+            else anchor.server
+        )
+        svc_ver = str(report.server_info.get("version") or "1.0")
+        filter_blocks = "\n".join(
+            f"  {t.short_name}:\n    compact: true\n    convertToToon: true"
+            for t in filter_targets
+        )
         filter_yaml = (
             f"# Slim response payloads with compact + TOON format\n"
             f"apiVersion: reshapr.io/v1alpha1\n"
@@ -95,22 +110,18 @@ def build_reshapr_artifacts(report: AuditReport) -> dict[str, str]:
             f"  name: {svc_name}\n"
             f'  version: "{svc_ver}"\n'
             f"filters:\n"
-            f"  {top.short_name}:\n"
-            f"    compact: true\n"
-            f"    convertToToon: true\n"
+            f"{filter_blocks}\n"
         )
         files["output-filters.yaml"] = filter_yaml
 
-        apply_lines.extend(
-            [
-                "",
-                "# Attach generated CustomTools & ToolsOutputFilters to your reShapr Service:",
-                "reshapr attach -f custom-tools.yaml",
-                "reshapr attach -f output-filters.yaml",
-            ]
-        )
+    if "custom-tools.yaml" in files or "output-filters.yaml" in files:
+        apply_lines.extend(["", "# Attach generated reShapr resources to your Service:"])
+        if "custom-tools.yaml" in files:
+            apply_lines.append("reshapr attach -f custom-tools.yaml")
+        if "output-filters.yaml" in files:
+            apply_lines.append("reshapr attach -f output-filters.yaml")
 
-    if bloated_servers or bloated_tools:
+    if bloated_servers or bloated_tools or unbounded_tools:
         files["apply.sh"] = "\n".join(apply_lines) + "\n"
 
     return files
