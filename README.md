@@ -1,47 +1,61 @@
 # reshapr-mcp-audit
 
-Audit any Streamable HTTP MCP gateway (**LiteLLM**, **Agentgateway**, **reShapr**, or any remote MCP server) for **schema token bloat**, **estimated monthly LLM spend**, and **tool ergonomics issues**—and auto-generate **reShapr** context-control fixes (`--io`, `CustomTools`, `ToolsOutputFilters` + TOON).
+Audit any Streamable HTTP MCP gateway (**LiteLLM**, **Agentgateway**, **reShapr**) or **OpenAPI spec** for schema token bloat, LLM ergonomics issues, and monthly input token spend—and export ready-to-attach **reShapr** context-control fixes.
 
-## Why?
+## What It Checks
 
-Every MCP tool definition registered in a gateway is sent to the LLM on **every single turn** before any tool is even called. A single unfiltered enterprise API (like GitHub GraphQL) can add **80,000+ schema tokens per turn**—slowing down responses, hurting tool selection accuracy, and inflating LLM bills.
+- **MCP Health Grade (`A+` to `F`, `0–100`):** Instant quality score based on token budget, catalog size, and schema complexity.
+- **Multi-Model Monthly Cost:** Compares estimated input token spend across **GPT-4o**, **Claude Sonnet**, and **Gemini 2.5 Pro**.
+- **LLM Ergonomics Lints:**
+  - `BLOAT_CATALOG` — server exposes >20 tools
+  - `BLOAT_SCHEMA` — tool schema ≥500 tokens or >10 parameters
+  - `HUGE_ENUM` — enum with >15 values
+  - `DEEP_NESTING` — JSON Schema nesting depth ≥4
+  - `AMBIGUOUS_NAMES` — duplicate tool names across multiple upstream servers
+  - `MISSING_DESC` / `LONG_DESC` — missing or overly verbose descriptions
+- **Offline OpenAPI Audit (`--spec`):** Check any local or remote OpenAPI YAML/JSON file before deploying an MCP server.
+- **Before vs. After Comparison (`--compare`):** Side-by-side token, grade, and dollar savings diff.
+- **Auto-Export reShapr Fixes (`--export-reshapr`):** Writes `custom-tools.yaml`, `output-filters.yaml`, and `apply.sh` straight to disk.
+- **CI/CD Ready (`--max-tokens` + `--markdown` + `--json`):** Enforce token budgets in GitHub Actions and publish Markdown summaries.
 
-`reshapr-mcp-audit` connects read-only to your MCP endpoint (supporting both stateless **MCP `2026-07-28`** and legacy **`2025-11-25`**), tokenizes every tool schema with `o200k_base`, and shows exactly which servers and tools are burning your context window.
-
-## Install / Run
+## Install
 
 ```bash
-# Run locally with uv
 uv venv .venv && uv pip install --python .venv/bin/python -e .
-
-# Or once published to PyPI:
-uvx reshapr-mcp-audit http://localhost:4000/mcp --litellm-key sk-...
 ```
 
-## Usage
+## Examples
 
-### Audit a LiteLLM MCP Gateway
-```bash
-reshapr-mcp-audit http://localhost:4000/mcp \
-  --litellm-key sk-demo-litellm-local \
-  --suggest-reshapr
-```
-
-### Audit a reShapr Exposition directly
-```bash
-reshapr-mcp-audit http://localhost:7777/mcp/reshapr/open-meteo-raw-1-0-default \
-  --reshapr-key <your-key>
-```
-
-### Use as a CI/CD Token Budget Gate
-Fail a build if total MCP schema tokens exceed your budget (e.g. `10,000` tokens):
+### 1. Audit a LiteLLM MCP Gateway (with reShapr fix suggestions)
 ```bash
 reshapr-mcp-audit http://localhost:4000/mcp \
   --litellm-key "$LITELLM_MASTER_KEY" \
-  --max-tokens 10000
+  --suggest-reshapr
 ```
 
-### JSON output for dashboards & scripts
+### 2. Audit an OpenAPI spec offline (no running MCP server needed)
 ```bash
-reshapr-mcp-audit http://localhost:4000/mcp --litellm-key "$LITELLM_MASTER_KEY" --json
+reshapr-mcp-audit --spec ./openapi.yaml --export-reshapr ./reshapr-fixes
+```
+
+### 3. Compare Before vs. After (e.g., Raw vs. reShapr CustomTool)
+```bash
+reshapr-mcp-audit --compare \
+  http://localhost:7777/mcp/reshapr/open-meteo-raw-1-0-default \
+  http://localhost:7777/mcp/reshapr/open-meteo-custom-1-0-default
+```
+
+### 4. GitHub Actions CI Token Budget Gate + PR Summary
+```bash
+reshapr-mcp-audit http://localhost:4000/mcp \
+  --litellm-key "$LITELLM_MASTER_KEY" \
+  --max-tokens 10000 \
+  --markdown >> "$GITHUB_STEP_SUMMARY"
+```
+
+## Development
+
+```bash
+uv pip install --python .venv/bin/python -e ".[dev]"
+.venv/bin/pytest -v
 ```

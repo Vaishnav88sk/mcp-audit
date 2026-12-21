@@ -4,11 +4,9 @@ import argparse
 import asyncio
 import json
 import sys
+from pathlib import Path
 
 from rich.console import Console
-from rich.panel import Panel
-from rich.syntax import Syntax
-from rich.table import Table
 
 from reshapr_mcp_audit import __version__
 from reshapr_mcp_audit.auditor import (
@@ -16,16 +14,17 @@ from reshapr_mcp_audit.auditor import (
     DEFAULT_TURNS_PER_DAY,
     AuditReport,
     audit_tools,
+    compare_reports,
     fetch_mcp_tools,
-    generate_reshapr_suggestions,
+    load_openapi_spec,
 )
-
-SEVERITY_STYLE = {
-    "CRITICAL": "bold red",
-    "HIGH": "bold yellow",
-    "MEDIUM": "cyan",
-    "OK": "bold green",
-}
+from reshapr_mcp_audit.exporter import export_reshapr_artifacts
+from reshapr_mcp_audit.render import (
+    render_compare_markdown,
+    render_compare_rich,
+    render_report_markdown,
+    render_report_rich,
+)
 
 
 def _build_headers(args: argparse.Namespace) -> dict[str, str]:
@@ -45,85 +44,50 @@ def _build_headers(args: argparse.Namespace) -> dict[str, str]:
     return headers
 
 
-def _render_report(report: AuditReport, top_n: int, suggest_reshapr: bool) -> None:
-    console = Console()
+def _is_spec_target(target: str) -> bool:
+    lower = target.lower()
+    if lower.endswith((".yaml", ".yml", ".json")):
+        return True
+    if not lower.startswith(("http://", "https://")) and Path(target).exists():
+        return True
+    return False
 
-    srv_name = report.server_info.get("name", "unknown")
-    srv_ver = report.server_info.get("version", "")
-    header_text = (
-        f"[bold]Endpoint:[/bold] {report.endpoint}\n"
-        f"[bold]Server:[/bold] {srv_name} {srv_ver}  |  [bold]MCP Protocol:[/bold] {report.protocol_version}\n"
-        f"[bold]Catalog Total:[/bold] {report.total_tools} tools  |  "
-        f"{report.total_bytes:,} bytes  |  [bold yellow]{report.total_tokens:,} schema tokens / turn[/bold yellow]\n"
-        f"[bold]Est. Monthly Schema Cost:[/bold] [bold red]${report.monthly_cost_usd:,.2f} / mo[/bold red] "
-        f"[dim]({report.turns_per_day:,} turns/day @ ${report.price_per_1m:.2f} / 1M input tokens)[/dim]"
+
+async def _audit_target(
+    target: str,
+    headers: dict[str, str],
+    turns_per_day: int,
+    price_per_1m: float,
+    timeout: float,
+    force_spec: bool = False,
+) -> AuditReport:
+    if force_spec or _is_spec_target(target):
+        proto, srv_info, raw_tools = await load_openapi_spec(target, timeout=timeout)
+    else:
+        proto, srv_info, raw_tools = await fetch_mcp_tools(target, headers, timeout=timeout)
+    return audit_tools(
+        endpoint=target,
+        protocol_version=proto,
+        server_info=srv_info,
+        raw_tools=raw_tools,
+        turns_per_day=turns_per_day,
+        price_per_1m=price_per_1m,
     )
-    console.print(Panel(header_text, title="reShapr MCP Token Audit", border_style="blue"))
-
-    if report.servers:
-        st = Table(title="Per-Server Schema Breakdown", show_lines=False)
-        st.add_column("Server", style="bold")
-        st.add_column("Tools", justify="right")
-        st.add_column("Schema Bytes", justify="right")
-        st.add_column("Tokens / Turn", justify="right")
-        st.add_column("Est. Cost / Mo", justify="right")
-        st.add_column("Status", justify="center")
-        st.add_column("Findings")
-
-        for s in report.servers:
-            sev_style = SEVERITY_STYLE.get(s.severity, "")
-            st.add_row(
-                s.name,
-                f"{s.tool_count:,}",
-                f"{s.schema_bytes:,}",
-                f"{s.schema_tokens:,}",
-                f"${s.monthly_cost_usd:,.2f}",
-                f"[{sev_style}]{s.severity}[/{sev_style}]",
-                ", ".join(s.findings) or "-",
-            )
-        console.print(st)
-
-    if report.tools:
-        tt = Table(title=f"Top {min(top_n, len(report.tools))} Largest Tool Schemas", show_lines=False)
-        tt.add_column("Tool", style="bold")
-        tt.add_column("Params", justify="right")
-        tt.add_column("Bytes", justify="right")
-        tt.add_column("Tokens", justify="right")
-        tt.add_column("Flags")
-
-        for t in report.tools[:top_n]:
-            flag_str = ", ".join(t.findings) or "-"
-            tt.add_row(
-                t.name,
-                str(t.param_count),
-                f"{t.schema_bytes:,}",
-                f"{t.schema_tokens:,}",
-                f"[yellow]{flag_str}[/yellow]" if t.findings else "-",
-            )
-        console.print(tt)
-
-    if suggest_reshapr:
-        snippets = generate_reshapr_suggestions(report)
-        if not snippets:
-            console.print("[bold green]No bloated catalogs or schemas detected![/bold green]")
-        else:
-            console.print("\n[bold cyan]Suggested reShapr Context-Control Fixes:[/bold cyan]")
-            for snip in snippets:
-                lang = "yaml" if "apiVersion:" in snip else "bash"
-                console.print(Panel(Syntax(snip, lang, theme="monokai", word_wrap=True), border_style="cyan"))
-    elif any(s.severity in ("CRITICAL", "HIGH") for s in report.servers):
-        console.print(
-            "[dim]Tip: re-run with [bold]--suggest-reshapr[/bold] to generate starter "
-            "reShapr CustomTools & OutputFilters YAML to cut schema/response tokens by 90%+.[/dim]"
-        )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="reshapr-mcp-audit",
-        description="Audit any MCP gateway (LiteLLM, Agentgateway, reShapr, etc.) for schema token bloat and cost.",
+        description="Audit MCP gateways (LiteLLM, Agentgateway, reShapr) or OpenAPI specs for schema token bloat and cost.",
     )
-    p.add_argument("url", help="Streamable HTTP MCP endpoint URL (e.g. http://localhost:4000/mcp)")
+    p.add_argument("url", nargs="?", help="Streamable HTTP MCP endpoint URL (e.g. http://localhost:4000/mcp)")
+    p.add_argument("--spec", help="Audit an OpenAPI YAML/JSON file or URL offline (no running MCP server needed)")
+    p.add_argument(
+        "--compare",
+        nargs=2,
+        metavar=("BEFORE", "AFTER"),
+        help="Compare two MCP endpoints or OpenAPI specs side by side (Before vs. After)",
+    )
     p.add_argument("--litellm-key", help="LiteLLM API key (sent as x-litellm-api-key: Bearer <key>)")
     p.add_argument("--reshapr-key", help="reShapr API key (sent as x-reshapr-key: <key>)")
     p.add_argument("--bearer", help="Bearer token (sent as Authorization: Bearer <token>)")
@@ -139,7 +103,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--price-per-1m",
         type=float,
         default=DEFAULT_PRICE_PER_1M_INPUT,
-        help=f"Input token price in USD per 1M tokens (default: {DEFAULT_PRICE_PER_1M_INPUT})",
+        help=f"Custom input token price in USD per 1M tokens (default: {DEFAULT_PRICE_PER_1M_INPUT})",
     )
     p.add_argument(
         "--max-tokens",
@@ -152,6 +116,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Print tailored reShapr CLI / CustomTools / OutputFilters YAML to fix bloated servers",
     )
+    p.add_argument(
+        "--export-reshapr",
+        metavar="DIR",
+        help="Write generated custom-tools.yaml, output-filters.yaml, and apply.sh into DIR",
+    )
+    p.add_argument("--markdown", action="store_true", help="Output GitHub-flavored Markdown report (great for PR summaries)")
     p.add_argument("--json", action="store_true", dest="as_json", help="Output machine-readable JSON")
     p.add_argument("--timeout", type=float, default=30.0, help="HTTP request timeout in seconds (default: 30)")
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
@@ -160,25 +130,66 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+
+    if not args.compare and not args.spec and not args.url:
+        print("Error: provide an MCP URL, --spec <file-or-url>, or --compare <before> <after>.", file=sys.stderr)
+        sys.exit(2)
+
     try:
         headers = _build_headers(args)
-        proto, srv_info, raw_tools = asyncio.run(fetch_mcp_tools(args.url, headers, timeout=args.timeout))
-        report = audit_tools(
-            endpoint=args.url,
-            protocol_version=proto,
-            server_info=srv_info,
-            raw_tools=raw_tools,
-            turns_per_day=args.turns_per_day,
-            price_per_1m=args.price_per_1m,
+        if args.compare:
+            before_target, after_target = args.compare
+            before_rep, after_rep = asyncio.run(
+                _run_compare(before_target, after_target, headers, args)
+            )
+            cmp = compare_reports(before_rep, after_rep)
+            if args.as_json:
+                print(json.dumps(cmp.to_dict(), indent=2))
+            elif args.markdown:
+                print(render_compare_markdown(cmp))
+            else:
+                render_compare_rich(cmp)
+
+            if args.max_tokens is not None and after_rep.total_tokens > args.max_tokens:
+                if not args.as_json:
+                    Console(stderr=True).print(
+                        f"[bold red]FAIL:[/bold red] After-audit schema tokens ({after_rep.total_tokens:,}) "
+                        f"exceeded --max-tokens budget ({args.max_tokens:,})."
+                    )
+                sys.exit(1)
+            return
+
+        target = args.spec or args.url
+        report = asyncio.run(
+            _audit_target(
+                target=target,
+                headers=headers,
+                turns_per_day=args.turns_per_day,
+                price_per_1m=args.price_per_1m,
+                timeout=args.timeout,
+                force_spec=bool(args.spec),
+            )
         )
     except Exception as exc:
-        print(f"Error auditing {args.url}: {exc}", file=sys.stderr)
+        print(f"Error auditing target: {exc}", file=sys.stderr)
         sys.exit(2)
 
     if args.as_json:
         print(json.dumps(report.to_dict(), indent=2))
+    elif args.markdown:
+        print(render_report_markdown(report, top_n=args.top))
     else:
-        _render_report(report, top_n=args.top, suggest_reshapr=args.suggest_reshapr)
+        render_report_rich(report, top_n=args.top, suggest_reshapr=args.suggest_reshapr)
+
+    if args.export_reshapr:
+        written = export_reshapr_artifacts(report, args.export_reshapr)
+        if not args.as_json:
+            if written:
+                print(f"\nExported {len(written)} reShapr files to {args.export_reshapr}:")
+                for p in written:
+                    print(f"  - {p}")
+            else:
+                print("\nNo bloated catalogs or schemas detected — nothing to export.")
 
     if args.max_tokens is not None and report.total_tokens > args.max_tokens:
         if not args.as_json:
@@ -187,6 +198,21 @@ def main(argv: list[str] | None = None) -> None:
                 f"exceeded --max-tokens budget ({args.max_tokens:,})."
             )
         sys.exit(1)
+
+
+async def _run_compare(
+    before_target: str,
+    after_target: str,
+    headers: dict[str, str],
+    args: argparse.Namespace,
+) -> tuple[AuditReport, AuditReport]:
+    before_rep = await _audit_target(
+        before_target, headers, args.turns_per_day, args.price_per_1m, args.timeout
+    )
+    after_rep = await _audit_target(
+        after_target, headers, args.turns_per_day, args.price_per_1m, args.timeout
+    )
+    return before_rep, after_rep
 
 
 if __name__ == "__main__":

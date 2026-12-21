@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+from rich.console import Console
+from rich.panel import Panel
+from rich.syntax import Syntax
+from rich.table import Table
+
+from reshapr_mcp_audit.auditor import AuditReport, CompareReport
+from reshapr_mcp_audit.exporter import build_reshapr_artifacts
+
+SEVERITY_STYLE = {
+    "CRITICAL": "bold red",
+    "HIGH": "bold yellow",
+    "MEDIUM": "cyan",
+    "OK": "bold green",
+}
+
+GRADE_STYLE = {
+    "A+": "bold green",
+    "A": "bold green",
+    "B": "bold cyan",
+    "C": "bold yellow",
+    "D": "bold orange1",
+    "F": "bold red",
+}
+
+
+def render_report_rich(report: AuditReport, top_n: int, suggest_reshapr: bool) -> None:
+    console = Console()
+    g_style = GRADE_STYLE.get(report.grade, "bold")
+    srv_name = report.server_info.get("name", "unknown")
+    srv_ver = report.server_info.get("version", "")
+
+    model_line = "  |  ".join(
+        f"{m}: [bold]${c:,.0f}/mo[/bold]" for m, c in report.model_costs_usd.items()
+    )
+    global_line = (
+        f"\n[bold yellow]Global Warnings:[/bold yellow] {', '.join(report.global_findings)}"
+        if report.global_findings
+        else ""
+    )
+
+    header_text = (
+        f"[bold]Target:[/bold] {report.endpoint}\n"
+        f"[bold]Server:[/bold] {srv_name} {srv_ver}  |  [bold]Protocol:[/bold] {report.protocol_version}  |  "
+        f"[bold]Health Grade:[/bold] [{g_style}]{report.grade} ({report.score}/100)[/{g_style}]\n"
+        f"[bold]Catalog Total:[/bold] {report.total_tools} tools  |  "
+        f"{report.total_bytes:,} bytes  |  [bold yellow]{report.total_tokens:,} schema tokens / turn[/bold yellow]\n"
+        f"[bold]Est. Monthly Cost ({report.turns_per_day:,} turns/day):[/bold] {model_line}"
+        f"{global_line}"
+    )
+    console.print(Panel(header_text, title="reShapr MCP Token Audit", border_style="blue"))
+
+    if report.servers:
+        st = Table(title="Per-Server Schema Breakdown", show_lines=False)
+        st.add_column("Server", style="bold", no_wrap=True)
+        st.add_column("Tools", justify="right", no_wrap=True)
+        st.add_column("Bytes", justify="right", no_wrap=True)
+        st.add_column("Tokens/Turn", justify="right", no_wrap=True)
+        st.add_column("Est. $/Mo", justify="right", no_wrap=True)
+        st.add_column("Status", justify="center", no_wrap=True)
+        st.add_column("Findings")
+
+        for s in report.servers:
+            sev_style = SEVERITY_STYLE.get(s.severity, "")
+            st.add_row(
+                s.name,
+                f"{s.tool_count:,}",
+                f"{s.schema_bytes:,}",
+                f"{s.schema_tokens:,}",
+                f"${s.monthly_cost_usd:,.2f}",
+                f"[{sev_style}]{s.severity}[/{sev_style}]",
+                ", ".join(s.findings) or "-",
+            )
+        console.print(st)
+
+    if report.tools:
+        tt = Table(title=f"Top {min(top_n, len(report.tools))} Largest Tool Schemas", show_lines=False)
+        tt.add_column("Tool", style="bold")
+        tt.add_column("Params", justify="right", no_wrap=True)
+        tt.add_column("Depth", justify="right", no_wrap=True)
+        tt.add_column("Max Enum", justify="right", no_wrap=True)
+        tt.add_column("Tokens", justify="right", no_wrap=True)
+        tt.add_column("Flags")
+
+        for t in report.tools[:top_n]:
+            flag_str = ", ".join(t.findings) or "-"
+            tt.add_row(
+                t.name,
+                str(t.param_count),
+                str(t.max_depth),
+                str(t.max_enum_size) if t.max_enum_size else "-",
+                f"{t.schema_tokens:,}",
+                f"[yellow]{flag_str}[/yellow]" if t.findings else "-",
+            )
+        console.print(tt)
+
+    if suggest_reshapr:
+        artifacts = build_reshapr_artifacts(report)
+        if not artifacts:
+            console.print("[bold green]No bloated catalogs or schemas detected![/bold green]")
+        else:
+            console.print("\n[bold cyan]Suggested reShapr Context-Control Fixes:[/bold cyan]")
+            for fname, content in artifacts.items():
+                lang = "yaml" if fname.endswith(".yaml") else "bash"
+                console.print(Panel(Syntax(content.rstrip(), lang, theme="monokai", word_wrap=True), title=fname, border_style="cyan"))
+    elif report.score < 80:
+        console.print(
+            "[dim]Tip: run with [bold]--suggest-reshapr[/bold] or [bold]--export-reshapr ./reshapr-fixes[/bold] "
+            "to generate starter CustomTools & OutputFilters YAML.[/dim]"
+        )
+
+
+def render_compare_rich(cmp: CompareReport) -> None:
+    console = Console()
+    b, a = cmp.before, cmp.after
+    gb_style = GRADE_STYLE.get(b.grade, "bold")
+    ga_style = GRADE_STYLE.get(a.grade, "bold")
+
+    t = Table(title="Before vs. After MCP Schema Comparison", show_lines=False)
+    t.add_column("Metric", style="bold", no_wrap=True)
+    t.add_column("Before", justify="right", no_wrap=True)
+    t.add_column("After", justify="right", no_wrap=True)
+    t.add_column("Change", justify="right", no_wrap=True)
+
+    t.add_row(
+        "Health Grade",
+        f"[{gb_style}]{b.grade} ({b.score}/100)[/{gb_style}]",
+        f"[{ga_style}]{a.grade} ({a.score}/100)[/{ga_style}]",
+        f"{a.score - b.score:+d} pts",
+    )
+    t.add_row("Tools Exposed", f"{b.total_tools:,}", f"{a.total_tools:,}", f"{cmp.tool_delta:+,}")
+    t.add_row("Schema Bytes", f"{b.total_bytes:,}", f"{a.total_bytes:,}", f"{cmp.byte_delta:+,}")
+    pct_str = f"-{cmp.token_reduction_pct:.1f}%" if cmp.token_reduction_pct >= 0 else f"+{abs(cmp.token_reduction_pct):.1f}%"
+    t.add_row(
+        "Schema Tokens / Turn",
+        f"{b.total_tokens:,}",
+        f"{a.total_tokens:,}",
+        f"[bold green]{pct_str}[/bold green]" if cmp.token_delta <= 0 else f"[bold red]{pct_str}[/bold red]",
+    )
+    for model, saved in cmp.model_savings_usd.items():
+        t.add_row(
+            f"Est. {model} / Mo",
+            f"${b.model_costs_usd[model]:,.2f}",
+            f"${a.model_costs_usd[model]:,.2f}",
+            f"[bold green]Saved ${saved:,.2f}[/bold green]" if saved >= 0 else f"[bold red]+${abs(saved):,.2f}[/bold red]",
+        )
+
+    console.print(Panel(f"[bold]Before:[/bold] {b.endpoint}\n[bold]After:[/bold]  {a.endpoint}", title="reShapr MCP Compare", border_style="green"))
+    console.print(t)
+
+
+def render_report_markdown(report: AuditReport, top_n: int) -> str:
+    lines: list[str] = [
+        f"## reShapr MCP Token Audit — Grade **{report.grade}** ({report.score}/100)",
+        "",
+        f"- **Target:** `{report.endpoint}`",
+        f"- **Protocol:** `{report.protocol_version}` | **Tools:** `{report.total_tools}` | **Schema Tokens / Turn:** `{report.total_tokens:,}` ({report.total_bytes:,} bytes)",
+        "- **Est. Monthly Schema Cost** "
+        f"({report.turns_per_day:,} turns/day): "
+        + " | ".join(f"{m}: **${c:,.2f}/mo**" for m, c in report.model_costs_usd.items()),
+    ]
+    if report.global_findings:
+        lines.append(f"- **Warnings:** `{', '.join(report.global_findings)}`")
+
+    lines.extend(
+        [
+            "",
+            "### Per-Server Breakdown",
+            "",
+            "| Server | Tools | Bytes | Tokens / Turn | Est. $/Mo | Status | Findings |",
+            "|---|---:|---:|---:|---:|:---:|---|",
+        ]
+    )
+    for s in report.servers:
+        lines.append(
+            f"| `{s.name}` | {s.tool_count:,} | {s.schema_bytes:,} | {s.schema_tokens:,} | "
+            f"${s.monthly_cost_usd:,.2f} | **{s.severity}** | {', '.join(s.findings) or '-'} |"
+        )
+
+    if report.tools:
+        lines.extend(
+            [
+                "",
+                f"### Top {min(top_n, len(report.tools))} Largest Tool Schemas",
+                "",
+                "| Tool | Params | Depth | Max Enum | Tokens | Flags |",
+                "|---|---:|---:|---:|---:|---|",
+            ]
+        )
+        for t in report.tools[:top_n]:
+            lines.append(
+                f"| `{t.name}` | {t.param_count} | {t.max_depth} | "
+                f"{t.max_enum_size or '-'} | {t.schema_tokens:,} | {', '.join(t.findings) or '-'} |"
+            )
+
+    return "\n".join(lines)
+
+
+def render_compare_markdown(cmp: CompareReport) -> str:
+    b, a = cmp.before, cmp.after
+    pct = f"-{cmp.token_reduction_pct:.1f}%" if cmp.token_reduction_pct >= 0 else f"+{abs(cmp.token_reduction_pct):.1f}%"
+    lines = [
+        "## reShapr MCP Before vs. After Comparison",
+        "",
+        f"- **Before:** `{b.endpoint}`",
+        f"- **After:** `{a.endpoint}`",
+        "",
+        "| Metric | Before | After | Change |",
+        "|---|---:|---:|---:|",
+        f"| Health Grade | **{b.grade}** ({b.score}/100) | **{a.grade}** ({a.score}/100) | {a.score - b.score:+d} pts |",
+        f"| Tools Exposed | {b.total_tools:,} | {a.total_tools:,} | {cmp.tool_delta:+,} |",
+        f"| Schema Bytes | {b.total_bytes:,} | {a.total_bytes:,} | {cmp.byte_delta:+,} |",
+        f"| Schema Tokens / Turn | {b.total_tokens:,} | {a.total_tokens:,} | **{pct}** |",
+    ]
+    for model, saved in cmp.model_savings_usd.items():
+        change = f"**Saved ${saved:,.2f}**" if saved >= 0 else f"+${abs(saved):,.2f}"
+        lines.append(
+            f"| Est. {model} / Mo | ${b.model_costs_usd[model]:,.2f} | ${a.model_costs_usd[model]:,.2f} | {change} |"
+        )
+    return "\n".join(lines)

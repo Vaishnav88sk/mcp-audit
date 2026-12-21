@@ -1,14 +1,26 @@
 from __future__ import annotations
 
 import json
+import re
+from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import httpx
 import tiktoken
+import yaml
 
-DEFAULT_PRICE_PER_1M_INPUT = 2.50  # GPT-4o input price ($/1M tokens)
+DEFAULT_PRICE_PER_1M_INPUT = 2.50
 DEFAULT_TURNS_PER_DAY = 10_000
+
+MODEL_PRICES_PER_1M: dict[str, float] = {
+    "GPT-4o": 2.50,
+    "Claude Sonnet": 3.00,
+    "Gemini 2.5 Pro": 1.25,
+}
+
+HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 
 
 @dataclass
@@ -20,6 +32,8 @@ class ToolAudit:
     param_count: int
     required_params: list[str]
     all_params: list[str]
+    max_depth: int
+    max_enum_size: int
     schema_bytes: int
     schema_tokens: int
     findings: list[str] = field(default_factory=list)
@@ -47,6 +61,10 @@ class AuditReport:
     turns_per_day: int
     price_per_1m: float
     monthly_cost_usd: float
+    model_costs_usd: dict[str, float]
+    score: int
+    grade: str
+    global_findings: list[str]
     servers: list[ServerAudit]
     tools: list[ToolAudit]
 
@@ -55,14 +73,42 @@ class AuditReport:
             "endpoint": self.endpoint,
             "protocol_version": self.protocol_version,
             "server_info": self.server_info,
+            "score": self.score,
+            "grade": self.grade,
+            "global_findings": self.global_findings,
             "total_tools": self.total_tools,
             "total_bytes": self.total_bytes,
             "total_tokens": self.total_tokens,
             "turns_per_day": self.turns_per_day,
             "price_per_1m_usd": self.price_per_1m,
             "estimated_monthly_cost_usd": round(self.monthly_cost_usd, 2),
+            "model_costs_usd": {k: round(v, 2) for k, v in self.model_costs_usd.items()},
             "servers": [s.__dict__ for s in self.servers],
             "tools": [t.__dict__ for t in self.tools],
+        }
+
+
+@dataclass
+class CompareReport:
+    before: AuditReport
+    after: AuditReport
+    token_delta: int
+    token_reduction_pct: float
+    byte_delta: int
+    tool_delta: int
+    monthly_savings_usd: float
+    model_savings_usd: dict[str, float]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "before": self.before.to_dict(),
+            "after": self.after.to_dict(),
+            "token_delta": self.token_delta,
+            "token_reduction_pct": round(self.token_reduction_pct, 2),
+            "byte_delta": self.byte_delta,
+            "tool_delta": self.tool_delta,
+            "monthly_savings_usd": round(self.monthly_savings_usd, 2),
+            "model_savings_usd": {k: round(v, 2) for k, v in self.model_savings_usd.items()},
         }
 
 
@@ -93,7 +139,6 @@ async def fetch_mcp_tools(
         **headers,
     }
     async with httpx.AsyncClient(timeout=timeout) as hc:
-        # 1. Try stateless MCP 2026-07-28 discovery first
         meta_26 = {
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": {},
@@ -109,13 +154,16 @@ async def fetch_mcp_tools(
                 disc_data = _parse_json_or_sse(r_disc)
                 if "result" in disc_data:
                     result = disc_data["result"]
-                    srv_info = (result.get("_meta") or {}).get("io.modelcontextprotocol/serverInfo") or result.get("serverInfo") or {}
+                    srv_info = (
+                        (result.get("_meta") or {}).get("io.modelcontextprotocol/serverInfo")
+                        or result.get("serverInfo")
+                        or {}
+                    )
                     tools = await _list_all_pages_stateless(hc, url, base_headers, meta_26)
                     return "2026-07-28", srv_info, tools
         except Exception:
             pass
 
-        # 2. Fall back to session-based MCP 2025-11-25 (initialize -> tools/list)
         r_init = await hc.post(
             url,
             headers=base_headers,
@@ -126,7 +174,7 @@ async def fetch_mcp_tools(
                 "params": {
                     "protocolVersion": "2025-11-25",
                     "capabilities": {},
-                    "clientInfo": {"name": "reshapr-mcp-audit", "version": "0.1.0"},
+                    "clientInfo": {"name": "reshapr-mcp-audit", "version": "0.2.0"},
                 },
             },
         )
@@ -143,7 +191,6 @@ async def fetch_mcp_tools(
         if session_id:
             sess_headers["Mcp-Session-Id"] = session_id
 
-        # Send initialized notification (best-effort)
         try:
             await hc.post(
                 url,
@@ -217,8 +264,142 @@ async def _list_all_pages_stateless(
     return tools
 
 
+def _resolve_ref(doc: dict[str, Any], node: Any, seen: set[str] | None = None) -> Any:
+    """Resolve internal JSON Pointer $ref within an OpenAPI document."""
+    if seen is None:
+        seen = set()
+    if isinstance(node, dict):
+        if "$ref" in node and isinstance(node["$ref"], str) and node["$ref"].startswith("#/"):
+            ref = node["$ref"]
+            if ref in seen:
+                return {"type": "object"}
+            target: Any = doc
+            for part in ref[2:].split("/"):
+                part = part.replace("~1", "/").replace("~0", "~")
+                if isinstance(target, dict) and part in target:
+                    target = target[part]
+                else:
+                    return node
+            return _resolve_ref(doc, target, seen | {ref})
+        return {k: _resolve_ref(doc, v, seen) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_resolve_ref(doc, item, seen) for item in node]
+    return node
+
+
+def _sanitize_op_name(method: str, path: str, op_id: str | None) -> str:
+    if op_id:
+        return op_id
+    slug = re.sub(r"[^a-zA-Z0-9]+", "_", path).strip("_")
+    return f"{method.lower()}_{slug}" if slug else method.lower()
+
+
+async def load_openapi_spec(source: str, timeout: float = 30.0) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
+    """Load a local file or remote URL OpenAPI 3.x / Swagger 2.0 spec and convert operations to MCP tool defs."""
+    if source.startswith(("http://", "https://")):
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as hc:
+            r = await hc.get(source)
+            r.raise_for_status()
+            raw_text = r.text
+    else:
+        raw_text = Path(source).read_text(encoding="utf-8")
+
+    doc = yaml.safe_load(raw_text)
+    if not isinstance(doc, dict) or "paths" not in doc:
+        raise ValueError(f"'{source}' does not look like a valid OpenAPI/Swagger document (missing 'paths').")
+
+    info = doc.get("info") or {}
+    server_info = {
+        "name": info.get("title") or Path(source).name,
+        "version": str(info.get("version") or "1.0"),
+    }
+    spec_ver = f"openapi-{doc.get('openapi') or doc.get('swagger') or '3.x'} (offline)"
+
+    tools: list[dict[str, Any]] = []
+    for path, path_item in (doc.get("paths") or {}).items():
+        if not isinstance(path_item, dict):
+            continue
+        path_params = path_item.get("parameters") or []
+        for method in HTTP_METHODS:
+            op = path_item.get(method)
+            if not isinstance(op, dict):
+                continue
+            tool_name = _sanitize_op_name(method, path, op.get("operationId"))
+            desc = (op.get("summary") or op.get("description") or "").strip()
+
+            properties: dict[str, Any] = {}
+            required: list[str] = []
+
+            for raw_p in [*path_params, *(op.get("parameters") or [])]:
+                p = _resolve_ref(doc, raw_p)
+                if not isinstance(p, dict) or not p.get("name"):
+                    continue
+                pname = str(p["name"])
+                pschema = _resolve_ref(doc, p.get("schema") or {"type": p.get("type", "string")})
+                if isinstance(pschema, dict):
+                    pschema = dict(pschema)
+                    if p.get("description") and "description" not in pschema:
+                        pschema["description"] = p["description"]
+                properties[pname] = pschema
+                if p.get("required") and pname not in required:
+                    required.append(pname)
+
+            # OpenAPI 3 requestBody
+            req_body = _resolve_ref(doc, op.get("requestBody"))
+            if isinstance(req_body, dict):
+                content = req_body.get("content") or {}
+                json_media = content.get("application/json") or next(iter(content.values()), None)
+                if isinstance(json_media, dict) and "schema" in json_media:
+                    body_schema = _resolve_ref(doc, json_media["schema"])
+                    if isinstance(body_schema, dict) and isinstance(body_schema.get("properties"), dict):
+                        for bk, bv in body_schema["properties"].items():
+                            properties[bk] = bv
+                        for br in body_schema.get("required") or []:
+                            if br not in required:
+                                required.append(str(br))
+                    elif isinstance(body_schema, dict):
+                        properties["body"] = body_schema
+                        if req_body.get("required"):
+                            required.append("body")
+
+            input_schema: dict[str, Any] = {"type": "object", "properties": properties}
+            if required:
+                input_schema["required"] = required
+            tools.append({"name": tool_name, "description": desc, "inputSchema": input_schema})
+
+    return spec_ver, server_info, tools
+
+
+def _inspect_schema_structure(node: Any, depth: int = 0) -> tuple[int, int]:
+    """Return (max_nesting_depth, max_enum_length) within a JSON Schema."""
+    if not isinstance(node, dict):
+        return depth, 0
+
+    max_d = depth
+    max_e = len(node["enum"]) if isinstance(node.get("enum"), list) else 0
+
+    if isinstance(node.get("properties"), dict):
+        for v in node["properties"].values():
+            d, e = _inspect_schema_structure(v, depth + 1)
+            max_d = max(max_d, d)
+            max_e = max(max_e, e)
+
+    if isinstance(node.get("items"), dict):
+        d, e = _inspect_schema_structure(node["items"], depth + 1)
+        max_d = max(max_d, d)
+        max_e = max(max_e, e)
+
+    for comb in ("anyOf", "oneOf", "allOf"):
+        if isinstance(node.get(comb), list):
+            for sub in node[comb]:
+                d, e = _inspect_schema_structure(sub, depth + 1)
+                max_d = max(max_d, d)
+                max_e = max(max_e, e)
+
+    return max_d, max_e
+
+
 def _split_server_prefix(tool_name: str, is_gateway: bool) -> tuple[str, str]:
-    """Split LiteLLM/gateway '<server>-<tool>' or '<server>__<tool>' namespacing when present."""
     if not is_gateway:
         return "default", tool_name
     for sep in ("__", "-"):
@@ -233,6 +414,72 @@ def _estimate_monthly_cost(tokens: int, turns_per_day: int, price_per_1m: float)
     return (tokens * turns_per_day * 30 / 1_000_000.0) * price_per_1m
 
 
+def _compute_score_and_grade(
+    total_tokens: int,
+    total_tools: int,
+    servers: list[ServerAudit],
+    tools: list[ToolAudit],
+    global_findings: list[str],
+) -> tuple[int, str]:
+    score = 100
+
+    # Token budget penalty
+    if total_tokens > 50_000:
+        score -= 55
+    elif total_tokens > 20_000:
+        score -= 42
+    elif total_tokens > 8_000:
+        score -= 30
+    elif total_tokens > 3_000:
+        score -= 20
+    elif total_tokens > 1_000:
+        score -= 10
+    elif total_tokens > 500:
+        score -= 4
+
+    # Tool catalog sprawl penalty
+    if total_tools > 100:
+        score -= 35
+    elif total_tools > 50:
+        score -= 28
+    elif total_tools > 20:
+        score -= 12
+
+    # Per-tool ergonomics penalties (capped)
+    bloat_tools = sum(1 for t in tools if "BLOAT_SCHEMA" in t.findings)
+    huge_enums = sum(1 for t in tools if "HUGE_ENUM" in t.findings)
+    deep_nesting = sum(1 for t in tools if "DEEP_NESTING" in t.findings)
+    missing_desc = sum(1 for t in tools if "MISSING_DESC" in t.findings)
+
+    score -= min(15, bloat_tools * 4)
+    score -= min(10, huge_enums * 3)
+    score -= min(10, deep_nesting * 3)
+    score -= min(8, missing_desc * 2)
+
+    if "AMBIGUOUS_NAMES" in global_findings:
+        score -= 8
+
+    if any(s.severity == "CRITICAL" for s in servers):
+        score = min(score, 55)
+
+    score = max(0, min(100, score))
+
+    if score >= 95:
+        grade = "A+"
+    elif score >= 85:
+        grade = "A"
+    elif score >= 75:
+        grade = "B"
+    elif score >= 60:
+        grade = "C"
+    elif score >= 40:
+        grade = "D"
+    else:
+        grade = "F"
+
+    return score, grade
+
+
 def audit_tools(
     endpoint: str,
     protocol_version: str,
@@ -243,7 +490,6 @@ def audit_tools(
 ) -> AuditReport:
     enc = tiktoken.get_encoding("o200k_base")
 
-    # Detect gateway-style prefixed names (e.g. LiteLLM 'server-tool' or 'server__tool')
     srv_name_hint = str(server_info.get("name", "")).lower()
     hyphen_prefixes = {t["name"].split("-", 1)[0] for t in raw_tools if "-" in t.get("name", "")}
     is_gateway = (
@@ -266,6 +512,8 @@ def audit_tools(
         if not isinstance(req, list):
             req = []
 
+        max_depth, max_enum = _inspect_schema_structure(schema, depth=0)
+
         llm_def = {"name": name, "description": desc, "inputSchema": schema}
         serialized = json.dumps(llm_def, separators=(",", ":"))
         s_bytes = len(serialized.encode("utf-8"))
@@ -275,8 +523,14 @@ def audit_tools(
         findings: list[str] = []
         if s_tokens >= 500 or len(props) > 10:
             findings.append("BLOAT_SCHEMA")
+        if max_enum > 15:
+            findings.append("HUGE_ENUM")
+        if max_depth >= 4:
+            findings.append("DEEP_NESTING")
         if not desc:
             findings.append("MISSING_DESC")
+        elif len(desc) > 300:
+            findings.append("LONG_DESC")
 
         ta = ToolAudit(
             name=name,
@@ -286,12 +540,25 @@ def audit_tools(
             param_count=len(props),
             required_params=[str(r) for r in req],
             all_params=[str(k) for k in props.keys()],
+            max_depth=max_depth,
+            max_enum_size=max_enum,
             schema_bytes=s_bytes,
             schema_tokens=s_tokens,
             findings=findings,
         )
         tool_audits.append(ta)
         by_server.setdefault(server, []).append(ta)
+
+    # Detect duplicate/ambiguous short tool names across multiple servers
+    global_findings: list[str] = []
+    if len(by_server) >= 2:
+        short_counts = Counter(t.short_name for t in tool_audits)
+        dup_shorts = {s for s, c in short_counts.items() if c > 1}
+        if dup_shorts:
+            global_findings.append("AMBIGUOUS_NAMES")
+            for ta in tool_audits:
+                if ta.short_name in dup_shorts and "AMBIGUOUS_NAME" not in ta.findings:
+                    ta.findings.append("AMBIGUOUS_NAME")
 
     server_audits: list[ServerAudit] = []
     for srv_name, srv_tools in by_server.items():
@@ -303,6 +570,10 @@ def audit_tools(
             s_findings.append("BLOAT_CATALOG")
         if any("BLOAT_SCHEMA" in t.findings for t in srv_tools):
             s_findings.append("BLOAT_SCHEMA")
+        if any("HUGE_ENUM" in t.findings for t in srv_tools):
+            s_findings.append("HUGE_ENUM")
+        if any("DEEP_NESTING" in t.findings for t in srv_tools):
+            s_findings.append("DEEP_NESTING")
 
         if s_tokens >= 10_000 or len(srv_tools) > 50:
             severity = "CRITICAL"
@@ -331,6 +602,13 @@ def audit_tools(
     total_bytes = sum(t.schema_bytes for t in tool_audits)
     total_tokens = sum(t.schema_tokens for t in tool_audits)
     total_cost = _estimate_monthly_cost(total_tokens, turns_per_day, price_per_1m)
+    model_costs = {
+        model: _estimate_monthly_cost(total_tokens, turns_per_day, price)
+        for model, price in MODEL_PRICES_PER_1M.items()
+    }
+    score, grade = _compute_score_and_grade(
+        total_tokens, len(tool_audits), server_audits, tool_audits, global_findings
+    )
 
     return AuditReport(
         endpoint=endpoint,
@@ -342,70 +620,32 @@ def audit_tools(
         turns_per_day=turns_per_day,
         price_per_1m=price_per_1m,
         monthly_cost_usd=total_cost,
+        model_costs_usd=model_costs,
+        score=score,
+        grade=grade,
+        global_findings=global_findings,
         servers=server_audits,
         tools=tool_audits,
     )
 
 
-def generate_reshapr_suggestions(report: AuditReport) -> list[str]:
-    """Generate tailored reShapr remediation snippets for bloated servers and tools."""
-    snippets: list[str] = []
-
-    bloated_servers = [s for s in report.servers if "BLOAT_CATALOG" in s.findings]
-    for srv in bloated_servers[:2]:
-        sample_ops = [t.short_name for t in report.tools if t.server == srv.name][:3]
-        ops_json = json.dumps(sample_ops)
-        snippets.append(
-            f"# 1. Trim '{srv.name}' ({srv.tool_count} tools -> {srv.schema_tokens:,} tokens/turn)\n"
-            f"# Import only the operations your agent actually needs with --io:\n"
-            f"reshapr import -u <YOUR_API_SPEC_URL> --sn '{srv.name}' --sv '1.0' \\\n"
-            f"  --be <YOUR_BACKEND_URL> --io '{ops_json}'"
-        )
-
-    bloated_tools = [t for t in report.tools if "BLOAT_SCHEMA" in t.findings]
-    if bloated_tools:
-        top = bloated_tools[0]
-        keep_params = (top.required_params or top.all_params[:3])[:4]
-        prop_lines = "\n".join(
-            f"        {p}:\n          type: string" for p in keep_params
-        )
-        req_lines = "\n".join(f"        - {p}" for p in keep_params)
-        arg_lines = "\n".join(f'      {p}: "${{{p}}}"' for p in keep_params)
-
-        snippets.append(
-            f"# 2. Shrink '{top.name}' schema ({top.param_count} params, {top.schema_tokens:,} tokens -> ~80 tokens)\n"
-            f"# Save as custom-tool.yaml and attach with: reshapr attach -f custom-tool.yaml\n"
-            f"apiVersion: reshapr.io/v1alpha1\n"
-            f"kind: CustomTools\n"
-            f"service:\n"
-            f"  name: {top.server}\n"
-            f'  version: "1.0"\n'
-            f"customTools:\n"
-            f"  {top.short_name}_slim:\n"
-            f'    tool: "{top.short_name}"\n'
-            f'    description: "Task-focused wrapper for {top.short_name}."\n'
-            f"    input:\n"
-            f"      type: object\n"
-            f"      properties:\n"
-            f"{prop_lines}\n"
-            f"      required:\n"
-            f"{req_lines}\n"
-            f"    arguments:\n"
-            f"{arg_lines}"
-        )
-
-        snippets.append(
-            f"# 3. Cut response payload tokens with Output Filters + TOON\n"
-            f"# Save as output-filter.yaml and attach with: reshapr attach -f output-filter.yaml\n"
-            f"apiVersion: reshapr.io/v1alpha1\n"
-            f"kind: ToolsOutputFilters\n"
-            f"service:\n"
-            f"  name: {top.server}\n"
-            f'  version: "1.0"\n'
-            f"filters:\n"
-            f"  {top.short_name}:\n"
-            f"    compact: true\n"
-            f"    convertToToon: true"
-        )
-
-    return snippets
+def compare_reports(before: AuditReport, after: AuditReport) -> CompareReport:
+    token_delta = after.total_tokens - before.total_tokens
+    reduction_pct = ((before.total_tokens - after.total_tokens) / before.total_tokens * 100.0) if before.total_tokens else 0.0
+    byte_delta = after.total_bytes - before.total_bytes
+    tool_delta = after.total_tools - before.total_tools
+    monthly_savings = before.monthly_cost_usd - after.monthly_cost_usd
+    model_savings = {
+        model: before.model_costs_usd.get(model, 0.0) - after.model_costs_usd.get(model, 0.0)
+        for model in MODEL_PRICES_PER_1M
+    }
+    return CompareReport(
+        before=before,
+        after=after,
+        token_delta=token_delta,
+        token_reduction_pct=reduction_pct,
+        byte_delta=byte_delta,
+        tool_delta=tool_delta,
+        monthly_savings_usd=monthly_savings,
+        model_savings_usd=model_savings,
+    )

@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from reshapr_mcp_audit.auditor import (
+    audit_tools,
+    compare_reports,
+    load_openapi_spec,
+)
+from reshapr_mcp_audit.cli import main as cli_main
+from reshapr_mcp_audit.exporter import export_reshapr_artifacts
+from reshapr_mcp_audit.render import render_compare_markdown, render_report_markdown
+
+
+def _slim_tool(name: str = "get_weather") -> dict:
+    return {
+        "name": name,
+        "description": "Get current weather for coordinates.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "latitude": {"type": "string"},
+                "longitude": {"type": "string"},
+            },
+            "required": ["latitude", "longitude"],
+        },
+    }
+
+
+def _bloated_tool(name: str = "weather_raw-get_v1_forecast") -> dict:
+    return {
+        "name": name,
+        "description": "A" * 350,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                f"param_{i}": {"type": "string"} for i in range(15)
+            }
+            | {
+                "hourly": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": [f"metric_{i}" for i in range(25)]},
+                },
+                "deep": {
+                    "type": "object",
+                    "properties": {
+                        "lvl2": {
+                            "type": "object",
+                            "properties": {
+                                "lvl3": {
+                                    "type": "object",
+                                    "properties": {"lvl4": {"type": "string"}},
+                                }
+                            },
+                        }
+                    },
+                },
+            },
+            "required": ["param_0", "param_1"],
+        },
+    }
+
+
+def test_slim_tool_gets_high_grade():
+    rep = audit_tools("http://localhost:7777/mcp", "2026-07-28", {"name": "clean"}, [_slim_tool()])
+    assert rep.grade == "A+"
+    assert rep.score >= 95
+    assert rep.total_tools == 1
+    assert rep.tools[0].findings == []
+    assert "GPT-4o" in rep.model_costs_usd
+    assert "Claude Sonnet" in rep.model_costs_usd
+    assert "Gemini 2.5 Pro" in rep.model_costs_usd
+
+
+def test_ergonomics_lints_detected():
+    tools = [
+        _bloated_tool("srv_a-forecast"),
+        {"name": "srv_b-forecast", "description": "", "inputSchema": {"type": "object", "properties": {}}},
+    ]
+    rep = audit_tools("http://localhost:4000/mcp", "2026-07-28", {"name": "litellm-mcp-server"}, tools)
+    assert "AMBIGUOUS_NAMES" in rep.global_findings
+    top = rep.tools[0]
+    assert "BLOAT_SCHEMA" in top.findings
+    assert "HUGE_ENUM" in top.findings
+    assert "DEEP_NESTING" in top.findings
+    assert "LONG_DESC" in top.findings
+    assert "AMBIGUOUS_NAME" in top.findings
+    assert top.max_enum_size == 25
+    assert top.max_depth >= 4
+
+    second = rep.tools[1]
+    assert "MISSING_DESC" in second.findings
+
+
+def test_catalog_bloat_and_low_grade():
+    tools = [_slim_tool(f"github_raw-op_{i}") for i in range(60)]
+    rep = audit_tools("http://localhost:4000/mcp", "2026-07-28", {"name": "litellm-mcp-server"}, tools)
+    assert rep.servers[0].severity == "CRITICAL"
+    assert "BLOAT_CATALOG" in rep.servers[0].findings
+    assert rep.grade in ("D", "F")
+
+
+def test_compare_reports():
+    before = audit_tools("before", "2026-07-28", {"name": "before"}, [_bloated_tool("get_v1_forecast")])
+    after = audit_tools("after", "2026-07-28", {"name": "after"}, [_slim_tool("get_current_weather")])
+    cmp = compare_reports(before, after)
+    assert cmp.token_delta < 0
+    assert cmp.token_reduction_pct > 50.0
+    assert cmp.monthly_savings_usd > 0
+    md = render_compare_markdown(cmp)
+    assert "Before vs. After" in md
+    assert "Saved $" in md
+
+
+def test_offline_openapi_loader(tmp_path: Path):
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "Demo API", "version": "1.2"},
+        "components": {
+            "schemas": {
+                "ItemBody": {
+                    "type": "object",
+                    "required": ["name"],
+                    "properties": {"name": {"type": "string"}, "count": {"type": "integer"}},
+                }
+            }
+        },
+        "paths": {
+            "/items": {
+                "post": {
+                    "operationId": "createItem",
+                    "summary": "Create an item",
+                    "parameters": [{"name": "org", "in": "query", "required": True, "schema": {"type": "string"}}],
+                    "requestBody": {
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ItemBody"}}}
+                    },
+                }
+            }
+        },
+    }
+    spec_file = tmp_path / "demo.yaml"
+    spec_file.write_text(yaml.safe_dump(spec), encoding="utf-8")
+
+    proto, info, tools = asyncio.run(load_openapi_spec(str(spec_file)))
+    assert "openapi-3.0.3" in proto
+    assert info["name"] == "Demo API"
+    assert len(tools) == 1
+    assert tools[0]["name"] == "createItem"
+    props = tools[0]["inputSchema"]["properties"]
+    assert set(props.keys()) == {"org", "name", "count"}
+
+
+def test_export_reshapr_artifacts(tmp_path: Path):
+    rep = audit_tools("http://localhost:4000/mcp", "2026-07-28", {"name": "litellm"}, [_bloated_tool("weather-forecast")])
+    out_dir = tmp_path / "fixes"
+    written = export_reshapr_artifacts(rep, out_dir)
+    names = {p.name for p in written}
+    assert {"custom-tools.yaml", "output-filters.yaml", "apply.sh"} <= names
+
+    custom_doc = yaml.safe_load((out_dir / "custom-tools.yaml").read_text(encoding="utf-8"))
+    assert custom_doc["apiVersion"] == "reshapr.io/v1alpha1"
+    assert custom_doc["kind"] == "CustomTools"
+
+    filter_doc = yaml.safe_load((out_dir / "output-filters.yaml").read_text(encoding="utf-8"))
+    assert filter_doc["kind"] == "ToolsOutputFilters"
+    assert filter_doc["filters"]["forecast"]["convertToToon"] is True
+
+
+def test_cli_offline_spec_markdown_and_ci_gate(tmp_path: Path, capsys):
+    spec = {
+        "openapi": "3.0.0",
+        "info": {"title": "Small API", "version": "1.0"},
+        "paths": {
+            "/ping": {
+                "get": {
+                    "operationId": "ping",
+                    "summary": "Health ping",
+                    "parameters": [{"name": "echo", "in": "query", "schema": {"type": "string"}}],
+                }
+            }
+        },
+    }
+    p = tmp_path / "small.yaml"
+    p.write_text(yaml.safe_dump(spec), encoding="utf-8")
+
+    # Pass CI gate + JSON
+    cli_main(["--spec", str(p), "--json", "--max-tokens", "500"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["grade"] == "A+"
+
+    # Markdown output
+    cli_main(["--spec", str(p), "--markdown"])
+    md = capsys.readouterr().out
+    assert "## reShapr MCP Token Audit" in md
+
+    # Fail CI gate when max-tokens is tiny
+    with pytest.raises(SystemExit) as exc:
+        cli_main(["--spec", str(p), "--json", "--max-tokens", "5"])
+    assert exc.value.code == 1
