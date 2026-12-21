@@ -4,197 +4,93 @@
 [![Python](https://img.shields.io/pypi/pyversions/mcp-lean.svg)](https://pypi.org/project/mcp-lean/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Vaishnav88sk/mcp-audit/blob/main/LICENSE)
 
-**Lighthouse for MCP servers.** Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or **OpenAPI spec** for schema token bloat, LLM ergonomics issues, and monthly API input cost—with quantified improvement suggestions powered by **[reShapr](https://github.com/reshaprio/reshapr)**.
+**Lighthouse for MCP servers.** Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or **OpenAPI spec** for schema token bloat, LLM ergonomics, safety gaps, and API cost—with quantified improvement plans powered by **[reShapr](https://reshapr.io)**.
 
 ---
 
 ## Why `mcp-lean`?
 
-Every tool exposed by an MCP server gets injected into your LLM's prompt on **every single turn**—before the user even types a message.
+Every MCP tool definition gets injected into your LLM prompt on **every single turn**.
 
-- Wrapping a raw 40-endpoint API can quietly burn **15,000–50,000+ input tokens per turn** (thousands of dollars/month at scale).
-- Deeply nested JSON schemas, giant enums, overlapping descriptions, and unbounded list endpoints confuse tool selection and flood context windows.
-
-`mcp-lean` measures the exact schema footprint, scores your server from **`A+` to `F`**, flags ergonomics & safety issues, and shows exactly how much you can save—including a tailored **[reShapr](https://reshapr.io)** improvement breakdown.
+- Bloated catalogs quietly burn thousands of tokens per turn and degrade tool selection.
+- Undocumented params, `$schema` noise, coercive prompts, and unbounded list tools hurt reliability and blow up runtime context.
+- `mcp-lean` scores your MCP setup across **4 transparent pillars** (`Budget`, `Catalog`, `Ergonomics`, `Safety`) and tells you exactly how to fix it—pure read-only inspection, zero server changes.
 
 ---
 
 ## 10-Second Quick Start
 
-Try it right now with zero install or local files:
+Run directly with `uvx` (no clone or install needed):
 
 ```bash
-uvx mcp-lean --spec https://petstore3.swagger.io/api/v3/openapi.json
+uvx mcp-lean https://docs.mcp.cloudflare.com/mcp
 ```
-
-### Sample Output
 
 ```text
 ╭──────────────────────── mcp-lean — MCP Health Audit ─────────────────────────╮
-│ Target: https://petstore3.swagger.io/api/v3/openapi.json                     │
-│ Server: Swagger Petstore - OpenAPI 3.0 1.0.27 | Protocol: openapi-3.0.4      │
-│ Health Grade: A (86/100)                                                     │
-│ Catalog Total: 19 tools  |  6,897 bytes  |  1,636 schema tokens / turn       │
-│ Est. Monthly Cost (10,000 turns/day):                                        │
-│   GPT-6.3 Astra: $3,926/mo | Claude Fable 5.2: $3,926/mo | Claude Opus 5.5: $1,963/mo
-│   Gemini 4 Neon: $1,472/mo | Grok 4.7: $982/mo           | DeepSeek V4 Pro: $324/mo
-│ Projected with reShapr: ~689 tokens/turn (-58% | Est. Grade A+ | Save ~$1,136/mo)
+│ Target: https://docs.mcp.cloudflare.com/mcp                                  │
+│ Server: docs-ai-search 0.5.0  |  Protocol: 2026-07-28                        │
+│ Health Grade: A (89/100)                                                     │
+│   Budget     ██████████ 30/30    Catalog    ██████████ 20/20                 │
+│   Ergonomics ████████░░ 24/30    Safety     ████████░░ 15/20                 │
+│ Catalog Total: 2 tools  |  994 bytes  |  247 schema tokens / turn            │
+│ Est. Monthly API Cost (10,000 turns/day, uncached):                          │
+│   GPT-6.3 Astra: $593/mo | Claude Fable 5.2: $593/mo | Claude Opus 5.5: $296/mo
+│   Gemini 4 Neon: $222/mo | Grok 4.7: $148/mo         | DeepSeek V4 Pro: $49/mo
+│ reShapr Tip: Input schemas are compact, but you can strengthen runtime       │
+│ control with TOON output filters for unbounded responses (--suggest-reshapr).│
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
 ---
 
-## Installation
+## Common Commands
 
 ```bash
-# Run directly without installing (recommended)
-uvx mcp-lean --help
-
-# Or install globally with pip / uv
-pip install mcp-lean
-uv tool install mcp-lean
-```
-
-Requires Python `3.10+`.
-
----
-
-## What It Checks
-
-- **MCP Health Grade (`A+` to `F`, `0–100`):** Transparent 4-pillar score across **Budget (`30`)**, **Catalog (`20`)**, **Ergonomics (`30`)**, and **Safety & Output (`20`)**.
-- **Multi-Model Monthly Cost:** Compares estimated monthly schema spend across **GPT-6.3 Astra**, **Claude Fable 5.2**, **Claude Opus 5.5**, **Gemini 4 Neon**, **Grok 4.7**, and **DeepSeek V4 Pro** (or any custom rate via `--price-per-1m`).
-- **Projected Savings:** Estimates achievable token, grade, and monthly cost reductions with [reShapr](https://github.com/reshaprio/reshapr) catalog scoping and custom tools.
-- **LLM Ergonomics Lints:**
-
-| Lint Code | Trigger | Why It Matters |
-|---|---|---|
-| `BLOAT_CATALOG` | Server exposes >20 tools | Tool sprawl degrades model selection accuracy and inflates prompt cost |
-| `BLOAT_SCHEMA` | Tool ≥500 tokens or >10 params | Overloaded parameter schemas waste tokens and cause argument hallucinations |
-| `HUGE_ENUM` | Enum with >15 values | Giant enum lists bloat input schemas every turn |
-| `DEEP_NESTING` | JSON Schema depth ≥4 | Deeply nested objects are error-prone for LLMs to construct |
-| `AMBIGUOUS_NAMES` | Duplicate short names across servers | Causes cross-server tool collisions in multi-MCP gateways |
-| `OVERLAPPING_DESC` | Duplicate descriptions across tools | Confuses the LLM when deciding which tool to invoke |
-| `UNBOUNDED_LIST` | List/search tool missing pagination params | Risk of dumping huge raw JSON payloads into context |
-| `MISSING_PARAM_DESC` | Tool parameter lacks a `description` | Forces the LLM to guess parameter formats and constraints |
-| `SCHEMA_NOISE` | Redundant `$schema` URI or raw tab/newline bloat | Wastes input tokens on boilerplate with zero LLM value |
-| `MISSING_ANNOTATIONS` | Missing MCP safety hints (`readOnlyHint`, etc.) | Clients can't distinguish safe reads from destructive writes |
-| `COERCIVE_DESC` | Imperative steering (`ALWAYS`/`MUST`/`NEVER`) | Prompt-hijacking / tool-poisoning smell in tool descriptions |
-| `MISSING_DESC` / `LONG_DESC` | Empty or >300-char description | Missing intent or unnecessarily verbose prose |
-
----
-
-## Usage Examples
-
-### 1. Audit an OpenAPI spec offline (no running server needed)
-```bash
-uvx mcp-lean --spec ./openapi.yaml
-```
-
-### 2. Audit a local `stdio` MCP server
-```bash
-uvx mcp-lean --stdio "npx -y @modelcontextprotocol/server-filesystem /tmp"
-```
-
-### 3. Audit your entire IDE `mcp.json` (Claude Desktop, Cursor, VS Code)
-```bash
-uvx mcp-lean --config ~/.cursor/mcp.json
-```
-
-### 4. Audit any Streamable HTTP MCP server or gateway
-```bash
-uvx mcp-lean http://localhost:4000/mcp \
-  --bearer "$MCP_API_TOKEN" \
-  --suggest-reshapr
-```
-
-### 5. Compare Before vs. After (`--compare`)
-Works with any mix of HTTP endpoints, OpenAPI specs, or `stdio:<cmd>` targets:
-```bash
-uvx mcp-lean --compare \
-  http://localhost:7777/mcp/reshapr/open-meteo-raw-1-0-default \
-  http://localhost:7777/mcp/reshapr/open-meteo-custom-1-0-default
-```
-
-### 6. Export an offline visual HTML report or README Health Badge
-```bash
-# Self-contained offline HTML report (grade ring, pillar bars, cost cards, lints)
-uvx mcp-lean --spec ./openapi.yaml --html report.html
-
-# Shareable Shields.io badge
-uvx mcp-lean --spec ./openapi.yaml --badge
-```
-
-### 7. Enforce Token Budgets in GitHub Actions CI
-Use the composite action:
-```yaml
-- uses: Vaishnav88sk/mcp-audit@v0.1.4
-  with:
-    spec: ./openapi.yaml
-    max-tokens: 10000
-```
-
-Or run the CLI directly to publish a PR summary:
-```bash
-uvx mcp-lean http://localhost:4000/mcp \
-  --bearer "$MCP_API_TOKEN" \
-  --max-tokens 10000 \
-  --markdown >> "$GITHUB_STEP_SUMMARY"
-```
-
----
-
-## How reShapr Fixes Detected Issues
-
-`mcp-lean` is pure inspection and guidance—it never modifies your servers. Pass `--suggest-reshapr` on any audit to see a finding-by-finding improvement breakdown (with estimated token/payload savings) plus read-only example YAML for **[reShapr](https://reshapr.io)**:
-
-```bash
-# Inspect issues and see how reShapr's CustomTools, TOON OutputFilters & Runtime improve them
+# Audit an OpenAPI spec offline & see quantified reShapr savings
 uvx mcp-lean --spec ./openapi.yaml --suggest-reshapr
 
-# Verify Before vs. After savings once optimized
-uvx mcp-lean --compare ./openapi.yaml http://localhost:7777/mcp/reshapr/my-service-1-0-default
+# Audit a local stdio MCP server or your IDE mcp.json
+uvx mcp-lean --stdio "npx -y @modelcontextprotocol/server-filesystem /tmp"
+uvx mcp-lean --config ~/.cursor/mcp.json
+
+# Export a self-contained offline visual HTML report
+uvx mcp-lean https://mcp.context7.com/mcp --html report.html
+
+# Compare Before vs. After (HTTP, OpenAPI, or stdio)
+uvx mcp-lean --compare https://mcp.context7.com/mcp https://mcp.deepwiki.com/mcp
+
+# Enforce a token budget in CI (exits 1 if exceeded)
+uvx mcp-lean --spec ./openapi.yaml --max-tokens 10000 --markdown >> "$GITHUB_STEP_SUMMARY"
 ```
+
+Or install permanently with `pip install mcp-lean` / `uv tool install mcp-lean`.
 
 ---
 
-## CLI Reference
+## How reShapr Helps
 
-| Flag | Description |
-|---|---|
-| `url` | Streamable HTTP MCP endpoint URL |
-| `--spec <path\|url>` | Audit an OpenAPI 3.x / Swagger 2.0 YAML or JSON file offline |
-| `--stdio "<cmd>"` | Spawn and audit a local stdio MCP server |
-| `--config <path>` | Audit all enabled servers in a Claude Desktop / Cursor / VS Code `mcp.json` |
-| `--compare <A> <B>` | Side-by-side Before vs. After token, grade, and cost diff |
-| `--turns-per-day <N>` | Estimated LLM turns/day for monthly cost math (default: `10000`) |
-| `--price-per-1m <USD>` | Custom input token price per 1M tokens (default: `4.00`) |
-| `--max-tokens <N>` | CI gate: exit with status `1` if total schema tokens exceed `N` |
-| `--top <N>` | Number of largest tool schemas to display (default: `10`) |
-| `--suggest-litellm` | Print `allowed_tools` scoping snippet for `litellm_config.yaml` |
-| `--suggest-reshapr` | Print a quantified improvement plan & example YAML for reShapr |
-| `--markdown` | Output GitHub-flavored Markdown report |
-| `--html <file>` | Write a self-contained offline visual HTML report to `<file>` |
-| `--badge` | Output a Shields.io Markdown health badge |
-| `--json` | Output machine-readable JSON |
-| `--litellm-key` / `--reshapr-key` / `--bearer` / `-H` | Authentication and custom HTTP headers |
-| `--timeout <sec>` | Request / stdio timeout in seconds (default: `30`) |
+Pass `--suggest-reshapr` on any audit to see a finding-by-finding improvement breakdown (with estimated token/payload savings) plus read-only example YAML for **[reShapr](https://github.com/reshaprio/reshapr)**:
 
-### Exit Codes
+- **Bloated catalogs & heavy schemas** → `CustomTools` & operation scoping (`-70%` to `-90%+` input tokens)
+- **Unbounded list/search tools** → `ToolsOutputFilters` with TOON (`~40–60%` smaller live responses, zero backend rewrite)
+- **Missing safety annotations & governance** → centralized OAuth/API keys, quotas, and clean tool metadata
 
-- `0` — Audit succeeded (and stayed within `--max-tokens` if set)
-- `1` — Total schema tokens exceeded `--max-tokens` budget (CI gate failure)
-- `2` — Invalid arguments or target could not be audited
+---
+
+## Documentation
+
+- **[Grading, Lints & Cost Model](./docs/grading.md)** — 4-pillar 100-point rubric, all 14 lint codes, uncached vs. cached API cost formula, and projection rules
+- **[CLI & CI Reference](./docs/cli.md)** — all flags, exit codes, `--html` / `--badge` / `--compare` examples, and GitHub Actions setup
 
 ---
 
 ## Development
 
 ```bash
-git clone https://github.com/Vaishnav88sk/mcp-audit.git
-cd mcp-audit
-uv venv .venv
-uv pip install --python .venv/bin/python -e ".[dev]"
-.venv/bin/python -m pytest -v
+git clone https://github.com/Vaishnav88sk/mcp-audit.git && cd mcp-audit
+uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+.venv/bin/ruff check src tests && .venv/bin/python -m pytest -v
 ```
 
 ## License
