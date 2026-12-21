@@ -31,6 +31,10 @@ GRADE_STYLE = {
 }
 
 
+def _fmt_ctx_pct(pct: float) -> str:
+    return f"{pct:.1f}%" if pct >= 1.0 else f"{pct:.2f}%"
+
+
 def _pillar_bar(val: int, max_val: int, width: int = 10) -> str:
     ratio = (val / max_val) if max_val else 0.0
     filled = max(0, min(width, int(round(ratio * width))))
@@ -51,11 +55,12 @@ def render_report_rich(
     srv_ver = report.server_info.get("version", "")
 
     model_items = [
-        f"{m}: [bold]${c:,.0f}/mo[/bold]" for m, c in report.model_costs_usd.items()
+        f"{m}: [bold]${c:,.0f}/mo[/bold] [dim](${report.cached_model_costs_usd.get(m, c * 0.10):,.0f} cached)[/dim]"
+        for m, c in report.model_costs_usd.items()
     ]
     model_rows = [
-        "  " + "  |  ".join(model_items[i : i + 3])
-        for i in range(0, len(model_items), 3)
+        "  " + "  |  ".join(model_items[i : i + 2])
+        for i in range(0, len(model_items), 2)
     ]
     model_block = "\n".join(model_rows)
     global_line = (
@@ -111,14 +116,17 @@ def render_report_rich(
         err_summary = "; ".join(f"{k} ({v})" for k, v in cfg_errors.items())
         errors_line = f"\n[bold red]Skipped Servers:[/bold red] {err_summary}"
 
+    ctx_label = f"{_fmt_ctx_pct(report.context_window_pct)} of {report.context_window_tokens // 1000}k context"
+
     header_text = (
         f"[bold]Target:[/bold] {report.endpoint}\n"
         f"[bold]Server:[/bold] {srv_name} {srv_ver}  |  [bold]Protocol:[/bold] {report.protocol_version}\n"
         f"[bold]Health Grade:[/bold] [{g_style}]{report.grade} ({report.score}/100)[/{g_style}]\n"
         f"{bars_block}\n"
         f"[bold]Catalog Total:[/bold] {report.total_tools} tools  |  "
-        f"{report.total_bytes:,} bytes  |  [bold yellow]{report.total_tokens:,} schema tokens / turn[/bold yellow]\n"
-        f"[bold]Est. Monthly API Cost ({report.turns_per_day:,} turns/day, uncached):[/bold]\n{model_block}"
+        f"{report.total_bytes:,} bytes  |  [bold yellow]{report.total_tokens:,} schema tokens / turn[/bold yellow] "
+        f"[dim]({ctx_label})[/dim]\n"
+        f"[bold]Est. Monthly API Cost ({report.turns_per_day:,} turns/day — uncached / 90% cached):[/bold]\n{model_block}"
         f"{proj_line}"
         f"{global_line}"
         f"{errors_line}"
@@ -268,15 +276,20 @@ def render_compare_rich(cmp: CompareReport) -> None:
 
 def render_report_markdown(report: AuditReport, top_n: int) -> str:
     bd = report.score_breakdown
+    ctx_pct = _fmt_ctx_pct(report.context_window_pct)
+    ctx_k = report.context_window_tokens // 1000
+    cost_parts = [
+        f"{m}: **${c:,.2f}/mo** (${report.cached_model_costs_usd.get(m, c * 0.10):,.2f} cached)"
+        for m, c in report.model_costs_usd.items()
+    ]
     lines: list[str] = [
         f"## mcp-lean — MCP Health Audit — Grade **{report.grade}** ({report.score}/100)",
         "",
         f"- **Target:** `{report.endpoint}`",
         f"- **Score Breakdown:** Budget `{bd.get('budget', 0)}/30` | Catalog `{bd.get('catalog', 0)}/20` | Ergonomics `{bd.get('ergonomics', 0)}/30` | Safety `{bd.get('safety', 0)}/20`",
-        f"- **Protocol:** `{report.protocol_version}` | **Tools:** `{report.total_tools}` | **Schema Tokens / Turn:** `{report.total_tokens:,}` ({report.total_bytes:,} bytes)",
-        "- **Est. Monthly Schema Cost** "
-        f"({report.turns_per_day:,} turns/day): "
-        + " | ".join(f"{m}: **${c:,.2f}/mo**" for m, c in report.model_costs_usd.items()),
+        f"- **Protocol:** `{report.protocol_version}` | **Tools:** `{report.total_tools}` | **Schema Tokens / Turn:** `{report.total_tokens:,}` ({report.total_bytes:,} bytes, **`{ctx_pct}` of {ctx_k}k context**)",
+        f"- **Est. Monthly API Cost ({report.turns_per_day:,} turns/day — uncached / 90% cached):** "
+        + " | ".join(cost_parts),
     ]
     if report.global_findings:
         lines.append(f"- **Warnings:** `{', '.join(report.global_findings)}`")

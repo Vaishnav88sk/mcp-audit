@@ -8,11 +8,13 @@ from typing import Any
 import tiktoken
 
 from mcp_audit.models import (
+    DEFAULT_CONTEXT_WINDOW,
     DEFAULT_PRICE_PER_1M_INPUT,
     DEFAULT_TURNS_PER_DAY,
     LIST_TOOL_WORDS,
     MODEL_PRICES_PER_1M,
     PAGINATION_PARAMS,
+    PROMPT_CACHE_DISCOUNT,
     AuditReport,
     CompareReport,
     ReshaprProjection,
@@ -424,11 +426,15 @@ def audit_tools(
 
     total_bytes = sum(t.schema_bytes for t in tool_audits)
     total_tokens = sum(t.schema_tokens for t in tool_audits)
+    context_window_pct = (total_tokens / DEFAULT_CONTEXT_WINDOW) * 100.0 if DEFAULT_CONTEXT_WINDOW else 0.0
     total_cost = _estimate_monthly_cost(total_tokens, turns_per_day, price_per_1m)
+    cache_factor = 1.0 - PROMPT_CACHE_DISCOUNT
+    cached_total_cost = total_cost * cache_factor
     model_costs = {
         model: _estimate_monthly_cost(total_tokens, turns_per_day, price)
         for model, price in MODEL_PRICES_PER_1M.items()
     }
+    cached_model_costs = {model: cost * cache_factor for model, cost in model_costs.items()}
     score, grade, score_breakdown = _compute_score_and_grade(
         total_tokens, len(tool_audits), server_audits, tool_audits, global_findings
     )
@@ -460,6 +466,10 @@ def audit_tools(
         servers=server_audits,
         tools=tool_audits,
         reshapr_projection=projection,
+        context_window_tokens=DEFAULT_CONTEXT_WINDOW,
+        context_window_pct=context_window_pct,
+        cached_monthly_cost_usd=cached_total_cost,
+        cached_model_costs_usd=cached_model_costs,
     )
 
 
@@ -469,8 +479,13 @@ def compare_reports(before: AuditReport, after: AuditReport) -> CompareReport:
     byte_delta = after.total_bytes - before.total_bytes
     tool_delta = after.total_tools - before.total_tools
     monthly_savings = before.monthly_cost_usd - after.monthly_cost_usd
+    cached_monthly_savings = before.cached_monthly_cost_usd - after.cached_monthly_cost_usd
     model_savings = {
         model: before.model_costs_usd.get(model, 0.0) - after.model_costs_usd.get(model, 0.0)
+        for model in MODEL_PRICES_PER_1M
+    }
+    cached_model_savings = {
+        model: before.cached_model_costs_usd.get(model, 0.0) - after.cached_model_costs_usd.get(model, 0.0)
         for model in MODEL_PRICES_PER_1M
     }
     return CompareReport(
@@ -482,4 +497,6 @@ def compare_reports(before: AuditReport, after: AuditReport) -> CompareReport:
         tool_delta=tool_delta,
         monthly_savings_usd=monthly_savings,
         model_savings_usd=model_savings,
+        cached_monthly_savings_usd=cached_monthly_savings,
+        cached_model_savings_usd=cached_model_savings,
     )

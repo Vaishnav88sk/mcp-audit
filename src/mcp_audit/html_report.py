@@ -181,8 +181,8 @@ def render_report_html(report: AuditReport, top_n: int = 10) -> str:
 
     model_cards = "".join(
         f'<div class="card"><div class="kpi-label">{escape(m)}</div>'
-        f'<div class="kpi-val">${c:,.0f}<span style="font-size:13px;color:var(--muted)">/mo</span></div>'
-        f'<div class="kpi-sub">~${c * 0.10:,.0f}/mo with prompt caching</div></div>'
+        f'<div class="kpi-val">${c:,.0f}<span style="font-size:13px;color:var(--muted)">/mo uncached</span></div>'
+        f'<div class="kpi-sub">90% cached: <strong>${report.cached_model_costs_usd.get(m, c * 0.10):,.0f}/mo</strong></div></div>'
         for m, c in report.model_costs_usd.items()
     )
 
@@ -241,6 +241,9 @@ def render_report_html(report: AuditReport, top_n: int = 10) -> str:
         f'<span class="flag">{escape(w)}</span>' for w in report.global_findings
     )
 
+    ctx_pct = f"{report.context_window_pct:.1f}%" if report.context_window_pct >= 1.0 else f"{report.context_window_pct:.2f}%"
+    ctx_k = report.context_window_tokens // 1000
+
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -261,6 +264,7 @@ def render_report_html(report: AuditReport, top_n: int = 10) -> str:
         <span class="pill">Protocol: {escape(report.protocol_version)}</span>
         <span class="pill">{report.total_tools:,} tools</span>
         <span class="pill">{report.total_tokens:,} tokens / turn</span>
+        <span class="pill">{ctx_pct} of {ctx_k}k context</span>
         <span class="pill">{report.total_bytes:,} bytes</span>
       </div>
       {f'<div style="margin-top:10px">{warnings_pills}</div>' if warnings_pills else ''}
@@ -274,7 +278,7 @@ def render_report_html(report: AuditReport, top_n: int = 10) -> str:
     {pillar_html}
   </div>
 
-  <h2 style="font-size:15px;margin:0 0 10px">Estimated Monthly API Input Cost ({report.turns_per_day:,} turns/day, uncached)</h2>
+  <h2 style="font-size:15px;margin:0 0 10px">Estimated Monthly API Input Cost ({report.turns_per_day:,} turns/day — uncached vs. 90% cached)</h2>
   <div class="grid">{model_cards}</div>
 
   <div class="card" style="margin-bottom:20px;overflow-x:auto">

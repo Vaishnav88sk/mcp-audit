@@ -76,12 +76,22 @@ def test_slim_tool_gets_high_grade():
     assert rep.reshapr_projection is None
     assert rep.total_tools == 1
     assert rep.tools[0].findings == []
+    assert rep.context_window_tokens == 200_000
+    assert rep.context_window_pct == pytest.approx((rep.total_tokens / 200_000) * 100.0)
+    assert rep.cached_monthly_cost_usd == pytest.approx(rep.monthly_cost_usd * 0.10)
     assert "GPT-6.3 Astra" in rep.model_costs_usd
     assert "Claude Fable 5.2" in rep.model_costs_usd
     assert "Claude Opus 5.5" in rep.model_costs_usd
     assert "Gemini 4 Neon" in rep.model_costs_usd
     assert "Grok 4.7" in rep.model_costs_usd
     assert "DeepSeek V4 Pro" in rep.model_costs_usd
+    for model, cost in rep.model_costs_usd.items():
+        assert rep.cached_model_costs_usd[model] == pytest.approx(cost * 0.10)
+    d = rep.to_dict()
+    assert d["context_window_tokens"] == 200_000
+    assert "context_window_pct" in d
+    assert d["estimated_cached_monthly_cost_usd"] == round(rep.cached_monthly_cost_usd, 2)
+    assert set(d["cached_model_costs_usd"].keys()) == set(d["model_costs_usd"].keys())
 
 
 def test_empty_catalog_and_strict_4_pillar_lints():
@@ -149,6 +159,9 @@ def test_compare_reports():
     assert cmp.token_delta < 0
     assert cmp.token_reduction_pct > 50.0
     assert cmp.monthly_savings_usd > 0
+    assert cmp.cached_monthly_savings_usd == pytest.approx(cmp.monthly_savings_usd * 0.10)
+    assert "cached_monthly_savings_usd" in cmp.to_dict()
+    assert "cached_model_savings_usd" in cmp.to_dict()
     md = render_compare_markdown(cmp)
     assert "Before vs. After" in md
     assert "Saved $" in md
@@ -240,6 +253,8 @@ def test_cli_offline_spec_markdown_and_ci_gate(tmp_path: Path, capsys):
     cli_main(["--spec", str(p), "--markdown"])
     md = capsys.readouterr().out
     assert "## mcp-lean — MCP Health Audit" in md
+    assert "of 200k context" in md
+    assert "cached)" in md
 
     # Fail CI gate when max-tokens is tiny
     with pytest.raises(SystemExit) as exc:
@@ -422,6 +437,8 @@ def test_html_report_and_compare_html(tmp_path: Path, capsys):
     html_text = out_html.read_text(encoding="utf-8")
     assert "<svg" in html_text
     assert "4-Pillar Score Breakdown" in html_text
+    assert "of 200k context" in html_text
+    assert "90% cached:" in html_text
     assert "How <a href=\"https://reshapr.io\"" in html_text
     assert "Demo &lt;XSS&gt;" in html_text
     assert "<XSS>" not in html_text

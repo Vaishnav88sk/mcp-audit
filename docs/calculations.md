@@ -143,19 +143,36 @@ Each pillar bar has width `10`:
 
 ---
 
-## 6. Estimated Monthly API Cost
+## 6. Context Window % & Estimated Monthly API Cost
+
+### Context Window %
+Prompt caching lowers input token **billing**, but repeated tool schemas still consume the exact same share of the model's active context window (and still affect tool-selection accuracy):
 
 ```text
-monthly_cost_usd = (tokens * turns_per_day * 30 / 1,000,000) * price_per_1m
+context_window_pct = (total_tokens / 200,000) * 100
 ```
 
-- **Header multi-model costs:** Calculated for each built-in model using its standard uncached input rate per 1M tokens (`GPT-6.3 Astra $8.00`, `Claude Fable 5.2 $8.00`, `Claude Opus 5.5 $4.00`, `Gemini 4 Neon $3.00`, `Grok 4.7 $2.00`, `DeepSeek V4 Pro $0.66`).
-- **Per-Server `Est. $/Mo` column:** Uses `--price-per-1m` (default `$4.00 / 1M`).
-- **HTML Prompt-Caching sub-label:** `monthly_cost_usd * 0.10` (representing ~90% cache-read discount on repeated tool schemas).
+- Uses a `200,000`-token reference context window (`DEFAULT_CONTEXT_WINDOW = 200_000`).
+- **Examples:**
+  - Cloudflare Docs (`247` tokens): `(247 / 200,000) * 100 = 0.12%` of 200k context.
+  - Stripe raw OpenAPI (`395,743` tokens): `(395,743 / 200,000) * 100 = 197.9%` of 200k context (exceeds the entire window before the user sends a message).
+
+### Uncached vs. 90%-Cached Monthly API Cost
+
+```text
+uncached_monthly_cost_usd = (tokens * turns_per_day * 30 / 1,000,000) * price_per_1m
+cached_monthly_cost_usd   = uncached_monthly_cost_usd * (1 - 0.90)
+```
+
+- **Header & HTML multi-model costs:** Show both **uncached** and **90%-cached** monthly costs side by side across all 6 reference models (`GPT-6.3 Astra $8.00`, `Claude Fable 5.2 $8.00`, `Claude Opus 5.5 $4.00`, `Gemini 4 Neon $3.00`, `Grok 4.7 $2.00`, `DeepSeek V4 Pro $0.66`).
+- **Per-Server `Est. $/Mo` column:** Uses `--price-per-1m` (default `$4.00 / 1M`, uncached).
+- **JSON fields:** Exposed as `context_window_tokens`, `context_window_pct`, `estimated_monthly_cost_usd`, `estimated_cached_monthly_cost_usd`, `model_costs_usd`, and `cached_model_costs_usd`.
 
 **Worked Example:** `247` tokens at `10,000` turns/day on Claude Opus 5.5 (`$4.00/1M`):
 ```text
-(247 * 10,000 * 30 / 1,000,000) * 4.00 = 74.1 * 4.00 = $296.40/mo
+Uncached:   (247 * 10,000 * 30 / 1,000,000) * 4.00 = $296.40/mo
+90% Cached: $296.40 * 0.10                         = $29.64/mo
+Context %:  (247 / 200,000) * 100                  = 0.12% of 200k context
 ```
 
 ---

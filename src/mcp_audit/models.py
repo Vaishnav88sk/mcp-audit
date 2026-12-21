@@ -5,6 +5,8 @@ from typing import Any
 
 DEFAULT_PRICE_PER_1M_INPUT = 4.00
 DEFAULT_TURNS_PER_DAY = 10_000
+DEFAULT_CONTEXT_WINDOW = 200_000
+PROMPT_CACHE_DISCOUNT = 0.90
 
 MODEL_PRICES_PER_1M: dict[str, float] = {
     "GPT-6.3 Astra": 8.00,
@@ -113,6 +115,10 @@ class AuditReport:
     servers: list[ServerAudit]
     tools: list[ToolAudit]
     reshapr_projection: ReshaprProjection | None = None
+    context_window_tokens: int = DEFAULT_CONTEXT_WINDOW
+    context_window_pct: float = 0.0
+    cached_monthly_cost_usd: float = 0.0
+    cached_model_costs_usd: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -126,10 +132,14 @@ class AuditReport:
             "total_tools": self.total_tools,
             "total_bytes": self.total_bytes,
             "total_tokens": self.total_tokens,
+            "context_window_tokens": self.context_window_tokens,
+            "context_window_pct": round(self.context_window_pct, 2),
             "turns_per_day": self.turns_per_day,
             "price_per_1m_usd": self.price_per_1m,
             "estimated_monthly_cost_usd": round(self.monthly_cost_usd, 2),
+            "estimated_cached_monthly_cost_usd": round(self.cached_monthly_cost_usd, 2),
             "model_costs_usd": {k: round(v, 2) for k, v in self.model_costs_usd.items()},
+            "cached_model_costs_usd": {k: round(v, 2) for k, v in self.cached_model_costs_usd.items()},
             "servers": [s.__dict__ for s in self.servers],
             "tools": [t.__dict__ for t in self.tools],
         }
@@ -148,6 +158,8 @@ class CompareReport:
     tool_delta: int
     monthly_savings_usd: float
     model_savings_usd: dict[str, float]
+    cached_monthly_savings_usd: float = 0.0
+    cached_model_savings_usd: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -158,5 +170,7 @@ class CompareReport:
             "byte_delta": self.byte_delta,
             "tool_delta": self.tool_delta,
             "monthly_savings_usd": round(self.monthly_savings_usd, 2),
+            "cached_monthly_savings_usd": round(self.cached_monthly_savings_usd, 2),
             "model_savings_usd": {k: round(v, 2) for k, v in self.model_savings_usd.items()},
+            "cached_model_savings_usd": {k: round(v, 2) for k, v in self.cached_model_savings_usd.items()},
         }
