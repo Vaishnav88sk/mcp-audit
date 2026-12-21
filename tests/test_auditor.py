@@ -375,3 +375,54 @@ for line in sys.stdin:
     badge_out = capsys.readouterr().out.strip()
     assert badge_out.startswith("![MCP Health](https://img.shields.io/badge/MCP%20Health-")
 
+
+def test_html_report_and_compare_html(tmp_path: Path, capsys):
+    spec_a = {
+        "openapi": "3.0.0",
+        "info": {"title": "Demo <XSS>", "version": "1.0"},
+        "paths": {
+            "/items": {
+                "get": {
+                    "operationId": "listItems",
+                    "summary": "List all items",
+                    "parameters": [{"name": "tag", "in": "query", "schema": {"type": "string"}}],
+                }
+            }
+        },
+    }
+    spec_b = {
+        "openapi": "3.0.0",
+        "info": {"title": "Demo Slim", "version": "1.0"},
+        "paths": {
+            "/items": {
+                "get": {
+                    "operationId": "listItems",
+                    "summary": "List items with pagination",
+                    "parameters": [
+                        {"name": "limit", "in": "query", "description": "Max items", "schema": {"type": "integer"}}
+                    ],
+                }
+            }
+        },
+    }
+    p_a = tmp_path / "a.yaml"
+    p_b = tmp_path / "b.yaml"
+    p_a.write_text(yaml.safe_dump(spec_a), encoding="utf-8")
+    p_b.write_text(yaml.safe_dump(spec_b), encoding="utf-8")
+
+    out_html = tmp_path / "report.html"
+    cli_main(["--spec", str(p_a), "--html", str(out_html)])
+    capsys.readouterr()
+    html_text = out_html.read_text(encoding="utf-8")
+    assert "<svg" in html_text
+    assert "4-Pillar Score Breakdown" in html_text
+    assert "Demo &lt;XSS&gt;" in html_text
+    assert "<XSS>" not in html_text
+
+    cmp_html = tmp_path / "compare.html"
+    cli_main(["--compare", str(p_a), str(p_b), "--html", str(cmp_html)])
+    capsys.readouterr()
+    cmp_text = cmp_html.read_text(encoding="utf-8")
+    assert "MCP Before vs. After Comparison" in cmp_text
+    assert "<svg" in cmp_text
+

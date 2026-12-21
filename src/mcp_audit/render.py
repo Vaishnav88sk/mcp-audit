@@ -27,6 +27,14 @@ GRADE_STYLE = {
 }
 
 
+def _pillar_bar(val: int, max_val: int, width: int = 10) -> str:
+    ratio = (val / max_val) if max_val else 0.0
+    filled = max(0, min(width, int(round(ratio * width))))
+    bar = "█" * filled + "░" * (width - filled)
+    style = "green" if ratio >= 0.8 else ("yellow" if ratio >= 0.55 else "red")
+    return f"[{style}]{bar}[/{style}] {val:>2}/{max_val}"
+
+
 def render_report_rich(
     report: AuditReport,
     top_n: int,
@@ -86,9 +94,11 @@ def render_report_rich(
             )
 
     bd = report.score_breakdown
-    breakdown_str = (
-        f"Budget {bd.get('budget', 0)}/30 | Catalog {bd.get('catalog', 0)}/20 | "
-        f"Ergonomics {bd.get('ergonomics', 0)}/30 | Safety {bd.get('safety', 0)}/20"
+    bars_block = (
+        f"  Budget     {_pillar_bar(bd.get('budget', 0), 30)}    "
+        f"Catalog    {_pillar_bar(bd.get('catalog', 0), 20)}\n"
+        f"  Ergonomics {_pillar_bar(bd.get('ergonomics', 0), 30)}    "
+        f"Safety     {_pillar_bar(bd.get('safety', 0), 20)}"
     )
 
     errors_line = ""
@@ -100,10 +110,11 @@ def render_report_rich(
     header_text = (
         f"[bold]Target:[/bold] {report.endpoint}\n"
         f"[bold]Server:[/bold] {srv_name} {srv_ver}  |  [bold]Protocol:[/bold] {report.protocol_version}\n"
-        f"[bold]Health Grade:[/bold] [{g_style}]{report.grade} ({report.score}/100)[/{g_style}]  [dim]({breakdown_str})[/dim]\n"
+        f"[bold]Health Grade:[/bold] [{g_style}]{report.grade} ({report.score}/100)[/{g_style}]\n"
+        f"{bars_block}\n"
         f"[bold]Catalog Total:[/bold] {report.total_tools} tools  |  "
         f"{report.total_bytes:,} bytes  |  [bold yellow]{report.total_tokens:,} schema tokens / turn[/bold yellow]\n"
-        f"[bold]Est. Monthly Cost ({report.turns_per_day:,} turns/day):[/bold]\n{model_block}"
+        f"[bold]Est. Monthly API Cost ({report.turns_per_day:,} turns/day, uncached):[/bold]\n{model_block}"
         f"{proj_line}"
         f"{global_line}"
         f"{errors_line}"

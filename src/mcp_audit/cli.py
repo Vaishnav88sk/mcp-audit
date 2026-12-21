@@ -21,6 +21,7 @@ from mcp_audit.auditor import (
     load_openapi_spec,
 )
 from mcp_audit.exporter import export_reshapr_artifacts
+from mcp_audit.html_report import render_compare_html, render_report_html
 from mcp_audit.render import (
     render_badge_markdown,
     render_compare_markdown,
@@ -149,6 +150,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Write generated custom-tools.yaml, output-filters.yaml, and apply.sh into DIR",
     )
     p.add_argument("--markdown", action="store_true", help="Output GitHub-flavored Markdown report (great for PR summaries)")
+    p.add_argument("--html", metavar="FILE", help="Write a self-contained offline visual HTML report to FILE")
     p.add_argument("--badge", action="store_true", help="Output a shareable Shields.io Markdown health badge")
     p.add_argument("--json", action="store_true", dest="as_json", help="Output machine-readable JSON")
     p.add_argument("--timeout", type=float, default=30.0, help="HTTP request timeout in seconds (default: 30)")
@@ -180,6 +182,13 @@ def main(argv: list[str] | None = None) -> None:
                 print(render_compare_markdown(cmp))
             else:
                 render_compare_rich(cmp)
+
+            if args.html:
+                html_path = Path(args.html)
+                html_path.parent.mkdir(parents=True, exist_ok=True)
+                html_path.write_text(render_compare_html(cmp), encoding="utf-8")
+                if not args.as_json:
+                    print(f"\nSaved HTML comparison report to {html_path}")
 
             if args.max_tokens is not None and after_rep.total_tokens > args.max_tokens:
                 if not args.as_json:
@@ -226,6 +235,13 @@ def main(argv: list[str] | None = None) -> None:
             suggest_reshapr=args.suggest_reshapr,
             suggest_litellm=args.suggest_litellm,
         )
+
+    if args.html:
+        html_path = Path(args.html)
+        html_path.parent.mkdir(parents=True, exist_ok=True)
+        html_path.write_text(render_report_html(report, top_n=args.top), encoding="utf-8")
+        if not args.as_json:
+            print(f"\nSaved HTML report to {html_path}")
 
     if args.export_reshapr:
         written = export_reshapr_artifacts(report, args.export_reshapr)

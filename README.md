@@ -115,15 +115,19 @@ uvx mcp-lean --compare \
   http://localhost:7777/mcp/reshapr/open-meteo-custom-1-0-default
 ```
 
-### 6. Generate a README Health Badge
+### 6. Export an offline visual HTML report or README Health Badge
 ```bash
+# Self-contained offline HTML report (grade ring, pillar bars, cost cards, lints)
+uvx mcp-lean --spec ./openapi.yaml --html report.html
+
+# Shareable Shields.io badge
 uvx mcp-lean --spec ./openapi.yaml --badge
 ```
 
 ### 7. Enforce Token Budgets in GitHub Actions CI
 Use the composite action:
 ```yaml
-- uses: Vaishnav88sk/mcp-audit@v0.1.2
+- uses: Vaishnav88sk/mcp-audit@v0.1.3
   with:
     spec: ./openapi.yaml
     max-tokens: 10000
@@ -173,6 +177,7 @@ uvx mcp-lean --compare ./openapi.yaml http://localhost:7777/mcp/reshapr/my-servi
 | `--suggest-reshapr` | Print starter `CustomTools` & `ToolsOutputFilters` YAML |
 | `--export-reshapr <dir>` | Write `custom-tools.yaml`, `output-filters.yaml`, and `apply.sh` to `<dir>` |
 | `--markdown` | Output GitHub-flavored Markdown report |
+| `--html <file>` | Write a self-contained offline visual HTML report to `<file>` |
 | `--badge` | Output a Shields.io Markdown health badge |
 | `--json` | Output machine-readable JSON |
 | `--litellm-key` / `--reshapr-key` / `--bearer` / `-H` | Authentication and custom HTTP headers |
