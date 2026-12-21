@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/pypi/pyversions/mcp-lean.svg)](https://pypi.org/project/mcp-lean/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Vaishnav88sk/mcp-audit/blob/main/LICENSE)
 
-**Lighthouse for MCP servers.** Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or **OpenAPI spec** for schema token bloat, LLM ergonomics, safety gaps, and API cost—with quantified improvement plans powered by **[reShapr](https://reshapr.io)**.
+**Lighthouse for MCP servers.** Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or API contract (**OpenAPI**, **GraphQL**, **gRPC/Protobuf**) for schema token bloat, LLM ergonomics, safety gaps, and API cost—with quantified improvement plans powered by **[reShapr](https://reshapr.io)**.
 
 ---
 
@@ -47,8 +47,10 @@ uvx mcp-lean https://docs.mcp.cloudflare.com/mcp
 ## Common Commands
 
 ```bash
-# Audit an OpenAPI spec offline & see quantified reShapr savings
+# Audit an OpenAPI, GraphQL, or gRPC Protobuf spec offline & see quantified reShapr savings
 uvx mcp-lean --spec ./openapi.yaml --suggest-reshapr
+uvx mcp-lean --spec ./schema.graphql --suggest-reshapr
+uvx mcp-lean --spec ./service.proto --suggest-reshapr
 
 # Audit a local stdio MCP server or your IDE mcp.json
 uvx mcp-lean --stdio "npx -y @modelcontextprotocol/server-filesystem /tmp"

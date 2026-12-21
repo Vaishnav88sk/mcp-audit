@@ -13,6 +13,7 @@ import yaml
 
 from mcp_audit import __version__
 from mcp_audit.models import HTTP_METHODS
+from mcp_audit.spec_parsers import parse_graphql_sdl, parse_proto_spec
 
 
 def _parse_json_or_sse(resp: httpx.Response) -> dict[str, Any]:
@@ -373,16 +374,41 @@ def _sanitize_op_name(method: str, path: str, op_id: str | None) -> str:
     return f"{method.lower()}_{slug}" if slug else method.lower()
 
 
-async def load_openapi_spec(source: str, timeout: float = 30.0) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
-    """Load a local file or remote URL OpenAPI 3.x / Swagger 2.0 spec and convert operations to MCP tool defs."""
+async def _read_spec_text(source: str, timeout: float = 30.0) -> str:
     if source.startswith(("http://", "https://")):
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as hc:
             r = await hc.get(source)
             r.raise_for_status()
-            raw_text = r.text
-    else:
-        raw_text = Path(source).read_text(encoding="utf-8")
+            return r.text
+    return Path(source).read_text(encoding="utf-8")
 
+
+async def load_api_spec(source: str, timeout: float = 30.0) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
+    """Load an OpenAPI (YAML/JSON), GraphQL (.graphql/.gql), or gRPC Protobuf (.proto) spec offline."""
+    raw_text = await _read_spec_text(source, timeout=timeout)
+    lower = source.lower().split("?", 1)[0]
+
+    if lower.endswith((".graphql", ".gql")):
+        return parse_graphql_sdl(raw_text, source)
+    if lower.endswith(".proto"):
+        return parse_proto_spec(raw_text, source)
+
+    # Content-based fallback for extensionless URLs/files
+    if re.search(r"\bservice\s+[A-Za-z_][A-Za-z0-9_]*\s*\{", raw_text) and re.search(r"\brpc\s+[A-Za-z_]", raw_text):
+        return parse_proto_spec(raw_text, source)
+    if re.search(r"\btype\s+(Query|Mutation)\b[^{]*\{", raw_text):
+        return parse_graphql_sdl(raw_text, source)
+
+    return _parse_openapi_doc(raw_text, source)
+
+
+async def load_openapi_spec(source: str, timeout: float = 30.0) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
+    """Load a local file or remote URL OpenAPI 3.x / Swagger 2.0 spec and convert operations to MCP tool defs."""
+    raw_text = await _read_spec_text(source, timeout=timeout)
+    return _parse_openapi_doc(raw_text, source)
+
+
+def _parse_openapi_doc(raw_text: str, source: str) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
     doc = yaml.safe_load(raw_text)
     if not isinstance(doc, dict) or "paths" not in doc:
         raise ValueError(f"'{source}' does not look like a valid OpenAPI/Swagger document (missing 'paths').")

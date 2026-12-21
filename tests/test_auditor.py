@@ -433,3 +433,89 @@ def test_html_report_and_compare_html(tmp_path: Path, capsys):
     assert "MCP Before vs. After Comparison" in cmp_text
     assert "<svg" in cmp_text
 
+
+def test_graphql_and_proto_spec_audit(tmp_path: Path, capsys):
+    gql_file = tmp_path / "shop.graphql"
+    gql_file.write_text(
+        '''
+        enum OrderStatus { PENDING PAID SHIPPED }
+
+        input OrderFilter {
+          "Filter by status"
+          status: OrderStatus
+          minTotal: Float
+        }
+
+        type Query {
+          """List customer orders."""
+          listOrders(filter: OrderFilter, limit: Int = 20): [String!]!
+          "Fetch a single order by ID."
+          getOrder(id: ID!): String
+        }
+
+        type Mutation {
+          "Create a new order."
+          createOrder(customerId: ID!, items: [String!]!): String!
+        }
+        ''',
+        encoding="utf-8",
+    )
+
+    cli_main(["--spec", str(gql_file), "--json"])
+    gql_out = json.loads(capsys.readouterr().out)
+    assert gql_out["protocol_version"] == "graphql-sdl (offline)"
+    assert gql_out["total_tools"] == 3
+    by_name = {t["name"]: t for t in gql_out["tools"]}
+    assert set(by_name.keys()) == {"listOrders", "getOrder", "createOrder"}
+    assert "UNBOUNDED_LIST" not in by_name["listOrders"]["findings"]
+    assert by_name["listOrders"]["max_enum_size"] == 3
+    assert by_name["createOrder"]["required_params"] == ["customerId", "items"]
+
+    proto_file = tmp_path / "inventory.proto"
+    proto_file.write_text(
+        '''
+        syntax = "proto3";
+        package acme.inventory.v1;
+
+        enum Warehouse {
+          WAREHOUSE_UNSPECIFIED = 0;
+          US_EAST = 1;
+          EU_WEST = 2;
+        }
+
+        message ListItemsRequest {
+          // Warehouse to filter by
+          Warehouse warehouse = 1;
+          repeated string tags = 2;
+        }
+
+        message GetItemRequest {
+          // Item SKU identifier
+          string sku = 1;
+        }
+
+        message ItemResponse {
+          string id = 1;
+        }
+
+        service InventoryService {
+          // List all inventory items
+          rpc ListItems(ListItemsRequest) returns (ItemResponse);
+          // Get one inventory item
+          rpc GetItem(GetItemRequest) returns (ItemResponse);
+        }
+        ''',
+        encoding="utf-8",
+    )
+
+    cli_main(["--spec", str(proto_file), "--json"])
+    proto_out = json.loads(capsys.readouterr().out)
+    assert proto_out["protocol_version"] == "grpc-proto3 (offline)"
+    assert proto_out["server_info"]["name"] == "acme.inventory.v1"
+    assert proto_out["total_tools"] == 2
+    p_by_name = {t["name"]: t for t in proto_out["tools"]}
+    assert set(p_by_name.keys()) == {"ListItems", "GetItem"}
+    assert p_by_name["ListItems"]["max_enum_size"] == 3
+    assert "UNBOUNDED_LIST" in p_by_name["ListItems"]["findings"]
+    assert p_by_name["GetItem"]["description"] == "Get one inventory item"
+

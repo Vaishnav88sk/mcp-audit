@@ -17,8 +17,8 @@ from mcp_audit.auditor import (
     compare_reports,
     fetch_mcp_tools,
     fetch_mcp_tools_stdio,
+    load_api_spec,
     load_mcp_config,
-    load_openapi_spec,
 )
 from mcp_audit.html_report import render_compare_html, render_report_html
 from mcp_audit.render import (
@@ -48,8 +48,8 @@ def _build_headers(args: argparse.Namespace) -> dict[str, str]:
 
 
 def _is_spec_target(target: str) -> bool:
-    lower = target.lower()
-    if lower.endswith((".yaml", ".yml", ".json")):
+    lower = target.lower().split("?", 1)[0]
+    if lower.endswith((".yaml", ".yml", ".json", ".graphql", ".gql", ".proto")):
         return True
     if not lower.startswith(("http://", "https://")) and Path(target).exists():
         return True
@@ -72,7 +72,7 @@ async def _audit_target(
         proto, srv_info, raw_tools = await load_mcp_config(target, timeout=timeout)
         endpoint = target
     elif mode == "spec" or _is_spec_target(target):
-        proto, srv_info, raw_tools = await load_openapi_spec(target, timeout=timeout)
+        proto, srv_info, raw_tools = await load_api_spec(target, timeout=timeout)
         endpoint = target
     else:
         proto, srv_info, raw_tools = await fetch_mcp_tools(target, headers, timeout=timeout)
@@ -93,7 +93,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Audit MCP servers (HTTP, stdio, mcp.json) or OpenAPI specs for schema token bloat and cost.",
     )
     p.add_argument("url", nargs="?", help="Streamable HTTP MCP endpoint URL (e.g. http://localhost:4000/mcp)")
-    p.add_argument("--spec", help="Audit an OpenAPI YAML/JSON file or URL offline (no running MCP server needed)")
+    p.add_argument(
+        "--spec",
+        help="Audit an OpenAPI (YAML/JSON), GraphQL (.graphql/.gql), or gRPC Protobuf (.proto) file or URL offline",
+    )
     p.add_argument(
         "--stdio",
         metavar="CMD",

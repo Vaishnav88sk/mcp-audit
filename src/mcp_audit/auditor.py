@@ -3,6 +3,7 @@ from __future__ import annotations
 from mcp_audit.loaders import (
     fetch_mcp_tools,
     fetch_mcp_tools_stdio,
+    load_api_spec,
     load_mcp_config,
     load_openapi_spec,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "compare_reports",
     "fetch_mcp_tools",
     "fetch_mcp_tools_stdio",
+    "load_api_spec",
     "load_mcp_config",
     "load_openapi_spec",
 ]

@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcp-lean"
-version = "0.1.4"
-description = "Audit MCP servers (HTTP, stdio, mcp.json) and OpenAPI specs for schema token bloat, LLM ergonomics issues, and cost."
+version = "0.2.0"
+description = "Audit MCP servers (HTTP, stdio, mcp.json) and API specs (OpenAPI, GraphQL, gRPC/Protobuf) for token bloat, ergonomics, safety, and cost."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -19,6 +19,9 @@ keywords = [
     "tokens",
     "audit",
     "openapi",
+    "graphql",
+    "grpc",
+    "protobuf",
     "stdio",
 ]
 classifiers = [

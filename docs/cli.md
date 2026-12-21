@@ -2,9 +2,11 @@
 
 ## Usage Examples
 
-### 1. Audit an OpenAPI spec offline (file or URL)
+### 1. Audit an OpenAPI, GraphQL, or gRPC Protobuf spec offline (file or URL)
 ```bash
 uvx mcp-lean --spec ./openapi.yaml
+uvx mcp-lean --spec ./schema.graphql --suggest-reshapr
+uvx mcp-lean --spec ./service.proto --suggest-reshapr
 uvx mcp-lean --spec https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.yaml --suggest-reshapr
 ```
 
@@ -48,7 +50,7 @@ uvx mcp-lean --spec ./openapi.yaml --badge
 ### 7. GitHub Actions CI Token Budget Gate
 Use the composite action:
 ```yaml
-- uses: Vaishnav88sk/mcp-audit@v0.1.4
+- uses: Vaishnav88sk/mcp-audit@v0.2.0
   with:
     spec: ./openapi.yaml
     max-tokens: 10000
@@ -69,7 +71,7 @@ uvx mcp-lean http://localhost:4000/mcp \
 | Flag | Description |
 |---|---|
 | `url` | Streamable HTTP MCP endpoint URL |
-| `--spec <path\|url>` | Audit an OpenAPI 3.x / Swagger 2.0 YAML or JSON spec offline |
+| `--spec <path\|url>` | Audit an OpenAPI (YAML/JSON), GraphQL (`.graphql`/`.gql`), or gRPC Protobuf (`.proto`) spec offline |
 | `--stdio "<cmd>"` | Spawn and audit a local stdio MCP server |
 | `--config <path>` | Audit all enabled servers in a Claude Desktop / Cursor / VS Code `mcp.json` |
 | `--compare <A> <B>` | Side-by-side Before vs. After token, grade, and cost diff |
