@@ -1,10 +1,10 @@
 # mcp-lean
 
-[![PyPI](https://img.shields.io/pypi/v/mcp-lean)](https://pypi.org/project/mcp-lean/)
-[![Python](https://img.shields.io/pypi/pyversions/mcp-lean)](https://pypi.org/project/mcp-lean/)
+[![PyPI](https://img.shields.io/pypi/v/mcp-lean.svg)](https://pypi.org/project/mcp-lean/)
+[![Python](https://img.shields.io/pypi/pyversions/mcp-lean.svg)](https://pypi.org/project/mcp-lean/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Vaishnav88sk/mcp-audit/blob/main/LICENSE)
 
-**Lighthouse for MCP servers.** Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or **OpenAPI spec** for schema token bloat, LLM ergonomics issues, and monthly input token cost—with projected savings and ready-to-apply fixes for **LiteLLM** and **[reShapr](https://github.com/reshaprio/reshapr)**.
+**Lighthouse for MCP servers.** Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or **OpenAPI spec** for schema token bloat, LLM ergonomics issues, and monthly input token cost—with projected savings and ready-to-apply remediation configs for **[reShapr](https://github.com/reshaprio/reshapr)**.
 
 ---
 
@@ -96,11 +96,10 @@ uvx mcp-lean --stdio "npx -y @modelcontextprotocol/server-filesystem /tmp"
 uvx mcp-lean --config ~/.cursor/mcp.json
 ```
 
-### 4. Audit a Streamable HTTP MCP gateway (LiteLLM, Agentgateway, reShapr)
+### 4. Audit any Streamable HTTP MCP server or gateway
 ```bash
 uvx mcp-lean http://localhost:4000/mcp \
-  --litellm-key "$LITELLM_MASTER_KEY" \
-  --suggest-litellm \
+  --bearer "$MCP_API_TOKEN" \
   --suggest-reshapr
 ```
 
@@ -129,7 +128,7 @@ Use the composite action:
 Or run the CLI directly to publish a PR summary:
 ```bash
 uvx mcp-lean http://localhost:4000/mcp \
-  --litellm-key "$LITELLM_MASTER_KEY" \
+  --bearer "$MCP_API_TOKEN" \
   --max-tokens 10000 \
   --markdown >> "$GITHUB_STEP_SUMMARY"
 ```
