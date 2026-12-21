@@ -38,9 +38,14 @@ def render_report_rich(
     srv_name = report.server_info.get("name", "unknown")
     srv_ver = report.server_info.get("version", "")
 
-    model_line = "  |  ".join(
+    model_items = [
         f"{m}: [bold]${c:,.0f}/mo[/bold]" for m, c in report.model_costs_usd.items()
-    )
+    ]
+    model_rows = [
+        "  " + "  |  ".join(model_items[i : i + 3])
+        for i in range(0, len(model_items), 3)
+    ]
+    model_block = "\n".join(model_rows)
     global_line = (
         f"\n[bold yellow]Global Warnings:[/bold yellow] {', '.join(report.global_findings)}"
         if report.global_findings
@@ -67,12 +72,12 @@ def render_report_rich(
         f"[bold]Health Grade:[/bold] [{g_style}]{report.grade} ({report.score}/100)[/{g_style}]\n"
         f"[bold]Catalog Total:[/bold] {report.total_tools} tools  |  "
         f"{report.total_bytes:,} bytes  |  [bold yellow]{report.total_tokens:,} schema tokens / turn[/bold yellow]\n"
-        f"[bold]Est. Monthly Cost ({report.turns_per_day:,} turns/day):[/bold] {model_line}"
+        f"[bold]Est. Monthly Cost ({report.turns_per_day:,} turns/day):[/bold]\n{model_block}"
         f"{proj_line}"
         f"{global_line}"
         f"{errors_line}"
     )
-    console.print(Panel(header_text, title="MCP Token Audit", border_style="blue"))
+    console.print(Panel(header_text, title="mcp-lean — MCP Health Audit", border_style="blue"))
 
     if report.servers:
         st = Table(title="Per-Server Schema Breakdown", show_lines=False)
@@ -189,7 +194,7 @@ def render_compare_rich(cmp: CompareReport) -> None:
 
 def render_report_markdown(report: AuditReport, top_n: int) -> str:
     lines: list[str] = [
-        f"## MCP Token Audit — Grade **{report.grade}** ({report.score}/100)",
+        f"## mcp-lean — MCP Health Audit — Grade **{report.grade}** ({report.score}/100)",
         "",
         f"- **Target:** `{report.endpoint}`",
         f"- **Protocol:** `{report.protocol_version}` | **Tools:** `{report.total_tools}` | **Schema Tokens / Turn:** `{report.total_tokens:,}` ({report.total_bytes:,} bytes)",

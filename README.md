@@ -8,7 +8,7 @@ Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or 
 ## What It Checks
 
 - **MCP Health Grade (`A+` to `F`, `0–100`):** Instant quality score based on token budget, catalog size, and schema complexity.
-- **Multi-Model Monthly Cost:** Compares estimated input token spend across **GPT-4o**, **Claude Sonnet**, and **Gemini 2.5 Pro**.
+- **Multi-Model Monthly Cost:** Compares estimated input token spend across **GPT-6.3 Astra**, **Claude Fable 5.2**, **Claude Opus 5.5**, **Gemini 4 Neon**, **Grok 4.7**, and **DeepSeek V4 Pro** (or any custom rate via `--price-per-1m`).
 - **Projected reShapr Savings:** Automatically estimates the token, grade, and monthly cost improvement achievable with **reShapr** custom tools and catalog scoping.
 - **LLM Ergonomics Lints:**
   - `BLOAT_CATALOG` — server exposes >20 tools
@@ -82,7 +82,7 @@ uvx mcp-lean --spec ./openapi.yaml --badge
 
 ### 7. GitHub Actions CI Token Budget Gate
 ```yaml
-- uses: Vaishnav88sk/mcp-audit@v0.1.0
+- uses: Vaishnav88sk/mcp-audit@v0.1.1
   with:
     spec: ./openapi.yaml
     max-tokens: 10000

@@ -16,13 +16,16 @@ import yaml
 
 from mcp_audit import __version__
 
-DEFAULT_PRICE_PER_1M_INPUT = 2.50
+DEFAULT_PRICE_PER_1M_INPUT = 4.00
 DEFAULT_TURNS_PER_DAY = 10_000
 
 MODEL_PRICES_PER_1M: dict[str, float] = {
-    "GPT-4o": 2.50,
-    "Claude Sonnet": 3.00,
-    "Gemini 2.5 Pro": 1.25,
+    "GPT-6.3 Astra": 8.00,
+    "Claude Fable 5.2": 8.00,
+    "Claude Opus 5.5": 4.00,
+    "Gemini 4 Neon": 3.00,
+    "Grok 4.7": 2.00,
+    "DeepSeek V4 Pro": 0.66,
 }
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
@@ -721,8 +724,14 @@ def _compute_score_and_grade(
 
 def _is_unbounded_list_tool(short_name: str, param_names: list[str]) -> bool:
     tokens = re.findall(r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", short_name).lower())
-    looks_like_list = bool(tokens and (tokens[0] in LIST_TOOL_WORDS or any(w in LIST_TOOL_WORDS for w in tokens)))
-    if not looks_like_list and not short_name.lower().startswith("get_all"):
+    if not tokens:
+        return False
+    first = tokens[0]
+    looks_like_list = (
+        first in LIST_TOOL_WORDS
+        or (first in {"get", "fetch"} and len(tokens) >= 2 and (tokens[1] in {"all", "list", "many"} or tokens[-1] in {"list", "search"}))
+    )
+    if not looks_like_list:
         return False
     lower_params = {p.lower() for p in param_names}
     return not bool(lower_params & PAGINATION_PARAMS)
@@ -747,13 +756,24 @@ def _compute_reshapr_projection(
     projected_tools = 0
     projected_tokens = 0
     for srv_tools in by_server.values():
-        kept = sorted(srv_tools, key=lambda t: t.schema_tokens)[: min(len(srv_tools), 8)]
-        projected_tools += len(kept)
-        for t in kept:
+        slimmed: list[int] = []
+        for t in srv_tools:
             if any(f in t.findings for f in ("BLOAT_SCHEMA", "HUGE_ENUM", "DEEP_NESTING")):
-                projected_tokens += min(t.schema_tokens, 95)
+                slimmed.append(min(t.schema_tokens, 95))
+            elif "LONG_DESC" in t.findings:
+                saved = min(60, int(t.schema_tokens * 0.35))
+                slimmed.append(max(40, t.schema_tokens - saved))
             else:
-                projected_tokens += t.schema_tokens
+                slimmed.append(t.schema_tokens)
+
+        if len(srv_tools) > 15:
+            kept_count = 8
+            avg_tokens = sum(slimmed) / len(slimmed)
+            projected_tools += kept_count
+            projected_tokens += int(round(avg_tokens * kept_count))
+        else:
+            projected_tools += len(srv_tools)
+            projected_tokens += sum(slimmed)
 
     if projected_tokens >= total_tokens:
         return None
@@ -889,6 +909,8 @@ def audit_tools(
             s_findings.append("DEEP_NESTING")
         if any("UNBOUNDED_LIST" in t.findings for t in srv_tools):
             s_findings.append("UNBOUNDED_LIST")
+        if sum(1 for t in srv_tools if "LONG_DESC" in t.findings) >= 3:
+            s_findings.append("LONG_DESC")
 
         if s_tokens >= 10_000 or len(srv_tools) > 50:
             severity = "CRITICAL"

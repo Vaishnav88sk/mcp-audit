@@ -73,9 +73,12 @@ def test_slim_tool_gets_high_grade():
     assert rep.score >= 95
     assert rep.total_tools == 1
     assert rep.tools[0].findings == []
-    assert "GPT-4o" in rep.model_costs_usd
-    assert "Claude Sonnet" in rep.model_costs_usd
-    assert "Gemini 2.5 Pro" in rep.model_costs_usd
+    assert "GPT-6.3 Astra" in rep.model_costs_usd
+    assert "Claude Fable 5.2" in rep.model_costs_usd
+    assert "Claude Opus 5.5" in rep.model_costs_usd
+    assert "Gemini 4 Neon" in rep.model_costs_usd
+    assert "Grok 4.7" in rep.model_costs_usd
+    assert "DeepSeek V4 Pro" in rep.model_costs_usd
 
 
 def test_ergonomics_lints_detected():
@@ -197,7 +200,7 @@ def test_cli_offline_spec_markdown_and_ci_gate(tmp_path: Path, capsys):
     # Markdown output
     cli_main(["--spec", str(p), "--markdown"])
     md = capsys.readouterr().out
-    assert "## MCP Token Audit" in md
+    assert "## mcp-lean — MCP Health Audit" in md
 
     # Fail CI gate when max-tokens is tiny
     with pytest.raises(SystemExit) as exc:
@@ -220,6 +223,11 @@ def test_unbounded_list_overlapping_desc_and_projection(tmp_path: Path):
                 "properties": {"status": {"type": "string"}, "limit": {"type": "integer"}},
             },
         },
+        {
+            "name": "createUsersWithListInput",
+            "description": "Create multiple users from an array input.",
+            "inputSchema": {"type": "object", "properties": {"users": {"type": "array"}}},
+        },
         _bloated_tool("forecast_raw"),
     ]
     rep = audit_tools("http://localhost:7777/mcp", "2026-07-28", {"name": "shop"}, tools)
@@ -227,6 +235,7 @@ def test_unbounded_list_overlapping_desc_and_projection(tmp_path: Path):
 
     assert "UNBOUNDED_LIST" in by_name["list_orders"].findings
     assert "UNBOUNDED_LIST" not in by_name["search_orders"].findings
+    assert "UNBOUNDED_LIST" not in by_name["createUsersWithListInput"].findings
     assert "OVERLAPPING_DESCRIPTIONS" in rep.global_findings
     assert "OVERLAPPING_DESC" in by_name["list_orders"].findings
     assert "OVERLAPPING_DESC" in by_name["search_orders"].findings
