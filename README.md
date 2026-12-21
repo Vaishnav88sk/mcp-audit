@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/pypi/pyversions/mcp-lean.svg)](https://pypi.org/project/mcp-lean/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Vaishnav88sk/mcp-audit/blob/main/LICENSE)
 
-**Lighthouse for MCP servers.** Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or **OpenAPI spec** for schema token bloat, LLM ergonomics issues, and monthly input token cost—with projected savings and ready-to-apply remediation configs for **[reShapr](https://github.com/reshaprio/reshapr)**.
+**Lighthouse for MCP servers.** Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or **OpenAPI spec** for schema token bloat, LLM ergonomics issues, and monthly API input cost—with quantified improvement suggestions powered by **[reShapr](https://github.com/reshaprio/reshapr)**.
 
 ---
 
@@ -15,7 +15,7 @@ Every tool exposed by an MCP server gets injected into your LLM's prompt on **ev
 - Wrapping a raw 40-endpoint API can quietly burn **15,000–50,000+ input tokens per turn** (thousands of dollars/month at scale).
 - Deeply nested JSON schemas, giant enums, overlapping descriptions, and unbounded list endpoints confuse tool selection and flood context windows.
 
-`mcp-lean` measures the exact schema footprint, scores your server from **`A+` to `F`**, flags ergonomics issues, and generates ready-to-run fixes to cut context bloat by up to 90%+.
+`mcp-lean` measures the exact schema footprint, scores your server from **`A+` to `F`**, flags ergonomics & safety issues, and shows exactly how much you can save—including a tailored **[reShapr](https://reshapr.io)** improvement breakdown.
 
 ---
 
@@ -127,7 +127,7 @@ uvx mcp-lean --spec ./openapi.yaml --badge
 ### 7. Enforce Token Budgets in GitHub Actions CI
 Use the composite action:
 ```yaml
-- uses: Vaishnav88sk/mcp-audit@v0.1.3
+- uses: Vaishnav88sk/mcp-audit@v0.1.4
   with:
     spec: ./openapi.yaml
     max-tokens: 10000
@@ -143,18 +143,15 @@ uvx mcp-lean http://localhost:4000/mcp \
 
 ---
 
-## Fixing Bloat with reShapr
+## How reShapr Fixes Detected Issues
 
-When `mcp-lean` detects bloated catalogs, complex schemas, or unbounded list tools, it can generate starter **[reShapr](https://github.com/reshaprio/reshapr)** resources to slim both input schemas and response payloads (with TOON compression):
+`mcp-lean` is pure inspection and guidance—it never modifies your servers. Pass `--suggest-reshapr` on any audit to see a finding-by-finding improvement breakdown (with estimated token/payload savings) plus read-only example YAML for **[reShapr](https://reshapr.io)**:
 
 ```bash
-# 1. Audit and export custom-tools.yaml, output-filters.yaml, and apply.sh
-uvx mcp-lean --spec ./openapi.yaml --export-reshapr ./reshapr-fixes
+# Inspect issues and see how reShapr's CustomTools, TOON OutputFilters & Runtime improve them
+uvx mcp-lean --spec ./openapi.yaml --suggest-reshapr
 
-# 2. Review and attach to your reShapr service
-cd ./reshapr-fixes && ./apply.sh
-
-# 3. Verify your Before vs. After savings
+# Verify Before vs. After savings once optimized
 uvx mcp-lean --compare ./openapi.yaml http://localhost:7777/mcp/reshapr/my-service-1-0-default
 ```
 
@@ -174,8 +171,7 @@ uvx mcp-lean --compare ./openapi.yaml http://localhost:7777/mcp/reshapr/my-servi
 | `--max-tokens <N>` | CI gate: exit with status `1` if total schema tokens exceed `N` |
 | `--top <N>` | Number of largest tool schemas to display (default: `10`) |
 | `--suggest-litellm` | Print `allowed_tools` scoping snippet for `litellm_config.yaml` |
-| `--suggest-reshapr` | Print starter `CustomTools` & `ToolsOutputFilters` YAML |
-| `--export-reshapr <dir>` | Write `custom-tools.yaml`, `output-filters.yaml`, and `apply.sh` to `<dir>` |
+| `--suggest-reshapr` | Print a quantified improvement plan & example YAML for reShapr |
 | `--markdown` | Output GitHub-flavored Markdown report |
 | `--html <file>` | Write a self-contained offline visual HTML report to `<file>` |
 | `--badge` | Output a Shields.io Markdown health badge |

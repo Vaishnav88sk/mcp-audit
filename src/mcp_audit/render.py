@@ -8,7 +8,11 @@ from rich.syntax import Syntax
 from rich.table import Table
 
 from mcp_audit.auditor import AuditReport, CompareReport
-from mcp_audit.exporter import build_litellm_suggestions, build_reshapr_artifacts
+from mcp_audit.exporter import (
+    build_litellm_suggestions,
+    build_reshapr_blueprints,
+    build_reshapr_plan,
+)
 
 SEVERITY_STYLE = {
     "CRITICAL": "bold red",
@@ -85,7 +89,7 @@ def render_report_rich(
             proj_line = (
                 f"\n[bold cyan]reShapr Tip:[/bold cyan] Input schemas are compact, "
                 f"but you can strengthen runtime control with {' + '.join(fixes)} "
-                f"([bold]--export-reshapr ./fixes[/bold])."
+                f"([bold]--suggest-reshapr[/bold])."
             )
         else:
             proj_line = (
@@ -180,18 +184,46 @@ def render_report_rich(
             )
 
     if suggest_reshapr:
-        artifacts = build_reshapr_artifacts(report)
-        if not artifacts:
-            console.print("[bold green]No bloated catalogs or schemas detected![/bold green]")
+        plan = build_reshapr_plan(report)
+        blueprints = build_reshapr_blueprints(report)
+        if not plan:
+            console.print("[bold green]No issues detected — this catalog is already lean![/bold green]")
         else:
-            console.print("\n[bold cyan]Suggested reShapr Context-Control Fixes:[/bold cyan]")
-            for fname, content in artifacts.items():
-                lang = "yaml" if fname.endswith(".yaml") else "bash"
-                console.print(Panel(Syntax(content.rstrip(), lang, theme="monokai", word_wrap=True), title=fname, border_style="cyan"))
-    elif not suggest_litellm and report.score < 80:
+            plan_lines = [
+                f"[bold cyan]• {r.finding}[/bold cyan] → [bold]{r.feature}[/bold]\n"
+                f"  {r.detail}\n"
+                f"  [green]Est. impact:[/green] {r.impact}"
+                for r in plan
+            ]
+            if report.reshapr_projection:
+                p = report.reshapr_projection
+                plan_lines.append(
+                    f"\n[bold green]Overall projection:[/bold green] "
+                    f"{report.total_tokens:,} → ~{p.projected_tokens:,} tokens/turn "
+                    f"([bold green]-{p.projected_reduction_pct:.0f}%[/bold green] | "
+                    f"Est. Grade [bold green]{p.projected_grade}[/bold green] | "
+                    f"Save ~${p.projected_monthly_savings_usd:,.0f}/mo uncached API)"
+                )
+            plan_lines.append("\n[dim]Explore reShapr (open-source MCP runtime & context control): https://reshapr.io[/dim]")
+            console.print(
+                Panel(
+                    "\n".join(plan_lines),
+                    title="How reShapr Can Improve This Server",
+                    border_style="cyan",
+                )
+            )
+            for fname, content in blueprints.items():
+                console.print(
+                    Panel(
+                        Syntax(content.rstrip(), "yaml", theme="monokai", word_wrap=True),
+                        title=fname,
+                        border_style="dim cyan",
+                    )
+                )
+    elif not suggest_litellm and report.score < 90:
         console.print(
-            "[dim]Tip: run with [bold]--suggest-litellm[/bold] or [bold]--suggest-reshapr[/bold] "
-            "(or [bold]--export-reshapr ./reshapr-fixes[/bold]) for ready-to-use fixes.[/dim]"
+            "[dim]Tip: run with [bold]--suggest-reshapr[/bold] to see a tailored improvement plan "
+            "and estimated savings with reShapr (https://reshapr.io).[/dim]"
         )
 
 
@@ -253,7 +285,7 @@ def render_report_markdown(report: AuditReport, top_n: int) -> str:
         lines.append(
             f"- **Projected with reShapr:** `~{p.projected_tokens:,}` tokens/turn "
             f"(**-{p.projected_reduction_pct:.0f}%**, Est. Grade **{p.projected_grade}**, "
-            f"save **~${p.projected_monthly_savings_usd:,.2f}/mo**) — run `mcp-lean --export-reshapr ./fixes`"
+            f"save **~${p.projected_monthly_savings_usd:,.2f}/mo**) — run `mcp-lean --suggest-reshapr`"
         )
     elif report.grade == "A+" and report.total_tools > 0 and not any(t.findings for t in report.tools):
         lines.append("- **Status:** Already lean (**A+**) — production-ready schema hygiene and safety controls.")
@@ -263,7 +295,7 @@ def render_report_markdown(report: AuditReport, top_n: int) -> str:
     ):
         lines.append(
             "- **reShapr Tip:** Input schemas are compact, but unbounded responses or missing safety controls remain — "
-            "add reShapr `ToolsOutputFilters` (TOON) & governance guardrails (`mcp-lean --export-reshapr ./fixes`)."
+            "run `mcp-lean --suggest-reshapr` to see how [reShapr](https://reshapr.io) adds TOON output filters & guardrails."
         )
     cfg_errors = report.server_info.get("errors")
     if isinstance(cfg_errors, dict) and cfg_errors:

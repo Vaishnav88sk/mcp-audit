@@ -20,7 +20,6 @@ from mcp_audit.auditor import (
     load_mcp_config,
     load_openapi_spec,
 )
-from mcp_audit.exporter import export_reshapr_artifacts
 from mcp_audit.html_report import render_compare_html, render_report_html
 from mcp_audit.render import (
     render_badge_markdown,
@@ -142,12 +141,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--suggest-reshapr",
         action="store_true",
-        help="Print tailored reShapr CLI / CustomTools / OutputFilters YAML to shrink bloated schemas & responses",
-    )
-    p.add_argument(
-        "--export-reshapr",
-        metavar="DIR",
-        help="Write generated custom-tools.yaml, output-filters.yaml, and apply.sh into DIR",
+        help="Print a quantified improvement plan and example YAML showing how reShapr addresses detected issues",
     )
     p.add_argument("--markdown", action="store_true", help="Output GitHub-flavored Markdown report (great for PR summaries)")
     p.add_argument("--html", metavar="FILE", help="Write a self-contained offline visual HTML report to FILE")
@@ -242,16 +236,6 @@ def main(argv: list[str] | None = None) -> None:
         html_path.write_text(render_report_html(report, top_n=args.top), encoding="utf-8")
         if not args.as_json:
             print(f"\nSaved HTML report to {html_path}")
-
-    if args.export_reshapr:
-        written = export_reshapr_artifacts(report, args.export_reshapr)
-        if not args.as_json:
-            if written:
-                print(f"\nExported {len(written)} reShapr files to {args.export_reshapr}:")
-                for p in written:
-                    print(f"  - {p}")
-            else:
-                print("\nNo bloated catalogs or schemas detected — nothing to export.")
 
     if args.max_tokens is not None and report.total_tokens > args.max_tokens:
         if not args.as_json:

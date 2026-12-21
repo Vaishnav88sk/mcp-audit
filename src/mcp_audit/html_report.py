@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from html import escape
 
+from mcp_audit.exporter import build_reshapr_plan
 from mcp_audit.models import AuditReport, CompareReport
 
 GRADE_COLOR = {
@@ -185,28 +186,32 @@ def render_report_html(report: AuditReport, top_n: int = 10) -> str:
         for m, c in report.model_costs_usd.items()
     )
 
-    if report.reshapr_projection:
-        p = report.reshapr_projection
-        banner = (
-            f'<div class="banner"><strong>Projected with reShapr:</strong> '
-            f'~<strong>{p.projected_tokens:,}</strong> tokens/turn '
-            f'(<strong>-{p.projected_reduction_pct:.0f}%</strong> · Est. Grade <strong>{escape(p.projected_grade)}</strong> · '
-            f'Save ~<strong>${p.projected_monthly_savings_usd:,.0f}/mo</strong>) — '
-            f'run <code>mcp-lean --export-reshapr ./fixes</code></div>'
-        )
-    elif report.grade == "A+" and report.total_tools > 0 and not any(t.findings for t in report.tools):
+    plan = build_reshapr_plan(report)
+    if report.grade == "A+" and report.total_tools > 0 and not plan:
         banner = (
             '<div class="banner"><strong>Already lean (A+)!</strong> '
             "Production-ready schema hygiene, safety hints, and token budget.</div>"
         )
-    elif report.total_tools > 0 and (
-        any("UNBOUNDED_LIST" in t.findings for t in report.tools)
-        or any("MISSING_ANNOTATIONS" in t.findings for t in report.tools)
-    ):
+    elif plan:
+        proj_head = ""
+        if report.reshapr_projection:
+            p = report.reshapr_projection
+            proj_head = (
+                f'<div style="margin-bottom:10px"><strong>Projected with reShapr:</strong> '
+                f'~<strong>{p.projected_tokens:,}</strong> tokens/turn '
+                f'(<strong>-{p.projected_reduction_pct:.0f}%</strong> · Est. Grade <strong>{escape(p.projected_grade)}</strong> · '
+                f'Save ~<strong>${p.projected_monthly_savings_usd:,.0f}/mo</strong> uncached API)</div>'
+            )
+        rec_items = "".join(
+            f'<li style="margin-bottom:6px"><strong>{escape(r.finding)}</strong> &rarr; '
+            f'<strong>{escape(r.feature)}</strong>: {escape(r.detail)} '
+            f'<span style="color:#4ade80">({escape(r.impact)})</span></li>'
+            for r in plan
+        )
         banner = (
-            '<div class="banner"><strong>reShapr Tip:</strong> Input schemas are compact, '
-            "but you can strengthen runtime control with TOON output filters &amp; governance guardrails — "
-            "run <code>mcp-lean --export-reshapr ./fixes</code></div>"
+            f'<div class="banner">{proj_head}'
+            f'<div style="font-weight:600;margin-bottom:6px">How <a href="https://reshapr.io" style="color:#38bdf8">reShapr</a> Can Improve This Server</div>'
+            f'<ul style="margin:0;padding-left:18px">{rec_items}</ul></div>'
         )
     else:
         banner = ""

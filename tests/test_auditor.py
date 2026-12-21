@@ -14,7 +14,7 @@ from mcp_audit.auditor import (
     load_openapi_spec,
 )
 from mcp_audit.cli import main as cli_main
-from mcp_audit.exporter import export_reshapr_artifacts
+from mcp_audit.exporter import build_reshapr_blueprints, build_reshapr_plan
 from mcp_audit.render import render_badge_markdown, render_compare_markdown, render_report_markdown
 
 
@@ -192,18 +192,22 @@ def test_offline_openapi_loader(tmp_path: Path):
     assert set(props.keys()) == {"org", "name", "count"}
 
 
-def test_export_reshapr_artifacts(tmp_path: Path):
+def test_reshapr_plan_and_blueprints():
     rep = audit_tools("http://localhost:4000/mcp", "2026-07-28", {"name": "litellm"}, [_bloated_tool("weather-forecast")])
-    out_dir = tmp_path / "fixes"
-    written = export_reshapr_artifacts(rep, out_dir)
-    names = {p.name for p in written}
-    assert {"custom-tools.yaml", "output-filters.yaml", "apply.sh"} <= names
+    plan = build_reshapr_plan(rep)
+    assert any(r.feature == "reShapr CustomTools" for r in plan)
+    assert any(r.feature == "reShapr MCP Runtime" for r in plan)
 
-    custom_doc = yaml.safe_load((out_dir / "custom-tools.yaml").read_text(encoding="utf-8"))
+    blueprints = build_reshapr_blueprints(rep)
+    assert "apply.sh" not in blueprints
+    assert "custom-tools.yaml (example)" in blueprints
+    assert "output-filters.yaml (example)" in blueprints
+
+    custom_doc = yaml.safe_load(blueprints["custom-tools.yaml (example)"])
     assert custom_doc["apiVersion"] == "reshapr.io/v1alpha1"
     assert custom_doc["kind"] == "CustomTools"
 
-    filter_doc = yaml.safe_load((out_dir / "output-filters.yaml").read_text(encoding="utf-8"))
+    filter_doc = yaml.safe_load(blueprints["output-filters.yaml (example)"])
     assert filter_doc["kind"] == "ToolsOutputFilters"
     assert filter_doc["filters"]["forecast"]["convertToToon"] is True
 
@@ -285,10 +289,12 @@ def test_unbounded_list_overlapping_desc_and_projection(tmp_path: Path):
     badge = render_badge_markdown(rep)
     assert badge.startswith("![MCP Health](https://img.shields.io/badge/MCP%20Health-")
 
-    # Unbounded list tool alone still gets output-filters.yaml (TOON)
+    # Unbounded list tool alone gets TOON output filter plan + blueprint (no apply.sh)
     unbounded_only = audit_tools("http://localhost:7777/mcp", "2026-07-28", {"name": "shop"}, [tools[0]])
-    written = export_reshapr_artifacts(unbounded_only, tmp_path / "unbounded")
-    assert {p.name for p in written} == {"output-filters.yaml", "apply.sh"}
+    plan = build_reshapr_plan(unbounded_only)
+    assert any(r.finding == "UNBOUNDED_LIST" for r in plan)
+    blueprints = build_reshapr_blueprints(unbounded_only)
+    assert set(blueprints.keys()) == {"output-filters.yaml (example)"}
 
 
 def test_stdio_and_mcp_config_audit(tmp_path: Path, capsys):
@@ -416,6 +422,7 @@ def test_html_report_and_compare_html(tmp_path: Path, capsys):
     html_text = out_html.read_text(encoding="utf-8")
     assert "<svg" in html_text
     assert "4-Pillar Score Breakdown" in html_text
+    assert "How <a href=\"https://reshapr.io\"" in html_text
     assert "Demo &lt;XSS&gt;" in html_text
     assert "<XSS>" not in html_text
 
