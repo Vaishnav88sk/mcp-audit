@@ -2,6 +2,15 @@
 
 `mcp-lean` scores any MCP server or API spec (OpenAPI, GraphQL, gRPC/Protobuf) from **0 to 100** (`A+` to `F`) across **4 transparent pillars**.
 
+### Scope: Static Initialization Audit vs. Runtime Lifecycle
+
+MCP context overhead happens on two axes:
+
+1. **Initialization (Catalog) Tax** — the `tools/list` schema footprint sent to the LLM on every turn, plus structural design smells (1:1 CRUD wrappers, action multiplexers, UUID-heavy inputs, missing pagination/confirmation guardrails). **`mcp-lean` audits this axis purely statically and read-only** (zero live tool calls, safe for CI).
+2. **Operational (Lifecycle) Tax** — live response payload bloat, multi-turn lookup loops, verbose error dumps, and runtime auth/caching behavior. `mcp-lean` flags static proxies for these risks (`CRUD_WRAPPER`, `UUID_HEAVY_INPUT`, `UNBOUNDED_LIST`) and pairs with **[reShapr](https://reshapr.io)** (`CustomTools`, `ToolsOutputFilters` / TOON, and runtime governance) to solve them at runtime.
+
+As an operational benchmark, lean single-service MCP surfaces typically stay around **5–10 tools** and **under ~10 KB (~2,500 tokens)** (`mcp-lean` awards full Catalog credit at `≤8` tools and marks `≥2,000` tokens as `HIGH`).
+
 ---
 
 ## 4-Pillar Rubric (100 Points)
