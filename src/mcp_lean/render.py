@@ -93,10 +93,10 @@ def render_report_rich(
                 fixes.append("TOON output filters for unbounded responses")
             if has_missing_ann or has_unprotected_dest:
                 fixes.append("governance & safety guardrails")
+            hint = "" if suggest_reshapr else " ([bold]--suggest-reshapr[/bold])"
             proj_line = (
                 f"\n[bold cyan]reShapr Tip:[/bold cyan] Input schemas are compact, "
-                f"but you can strengthen runtime control with {' + '.join(fixes)} "
-                f"([bold]--suggest-reshapr[/bold])."
+                f"but you can strengthen runtime control with {' + '.join(fixes)}{hint}."
             )
         else:
             proj_line = (
