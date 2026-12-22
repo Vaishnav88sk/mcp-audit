@@ -50,7 +50,7 @@ uvx mcp-lean --spec ./openapi.yaml --badge
 ### 7. GitHub Actions CI Token Budget Gate
 Use the composite action:
 ```yaml
-- uses: Vaishnav88sk/mcp-lean@v0.2.1
+- uses: Vaishnav88sk/mcp-lean@v0.3.0
   with:
     spec: ./openapi.yaml
     max-tokens: 10000

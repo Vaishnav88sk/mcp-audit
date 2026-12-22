@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcp-lean"
-version = "0.2.1"
+version = "0.3.0"
 description = "Audit MCP servers (HTTP, stdio, mcp.json) and API specs (OpenAPI, GraphQL, gRPC/Protobuf) for token bloat, ergonomics, safety, and cost."
 readme = "README.md"
 license = "Apache-2.0"
