@@ -8,14 +8,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from mcp_audit.auditor import (
+from mcp_lean.auditor import (
     audit_tools,
     compare_reports,
     load_openapi_spec,
 )
-from mcp_audit.cli import main as cli_main
-from mcp_audit.exporter import build_reshapr_blueprints, build_reshapr_plan
-from mcp_audit.render import render_badge_markdown, render_compare_markdown, render_report_markdown
+from mcp_lean.cli import main as cli_main
+from mcp_lean.exporter import build_reshapr_blueprints, build_reshapr_plan
+from mcp_lean.render import render_badge_markdown, render_compare_markdown, render_report_markdown
 
 
 def _slim_tool(name: str = "get_weather") -> dict:

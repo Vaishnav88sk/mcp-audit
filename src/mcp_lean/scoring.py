@@ -8,7 +8,7 @@ from typing import Any
 
 import tiktoken
 
-from mcp_audit.config import (
+from mcp_lean.config import (
     BUDGET_TOKEN_ANCHORS,
     CATALOG_TOOL_ANCHORS,
     CRITICAL_SCORE_CAP,
@@ -40,7 +40,7 @@ from mcp_audit.config import (
     PROJECTION_SLIM_TARGET_TOKENS,
     PROMPT_CACHE_DISCOUNT,
 )
-from mcp_audit.lints import (
+from mcp_lean.lints import (
     LINT_RULES,
     LintCode,
     evaluate_global_lints,
@@ -48,7 +48,7 @@ from mcp_audit.lints import (
     evaluate_tool_lints,
     inspect_schema_structure,
 )
-from mcp_audit.models import (
+from mcp_lean.models import (
     AuditReport,
     CompareReport,
     ReshaprProjection,

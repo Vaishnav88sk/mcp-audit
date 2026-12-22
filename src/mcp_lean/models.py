@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 # Re-export public defaults from config.py for backwards compatibility.
-from mcp_audit.config import (
+from mcp_lean.config import (
     DEFAULT_CONTEXT_WINDOW,
     DEFAULT_PRICE_PER_1M_INPUT,
     DEFAULT_TURNS_PER_DAY,

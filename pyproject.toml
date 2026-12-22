@@ -51,17 +51,16 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Vaishnav88sk/mcp-audit"
-Documentation = "https://github.com/Vaishnav88sk/mcp-audit/blob/main/docs/cli.md"
-Repository = "https://github.com/Vaishnav88sk/mcp-audit"
-Issues = "https://github.com/Vaishnav88sk/mcp-audit/issues"
+Homepage = "https://github.com/Vaishnav88sk/mcp-lean"
+Documentation = "https://github.com/Vaishnav88sk/mcp-lean/blob/main/docs/cli.md"
+Repository = "https://github.com/Vaishnav88sk/mcp-lean"
+Issues = "https://github.com/Vaishnav88sk/mcp-lean/issues"
 
 [project.scripts]
-mcp-lean = "mcp_audit.cli:main"
-mcp-audit = "mcp_audit.cli:main"
+mcp-lean = "mcp_lean.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mcp_audit"]
+packages = ["src/mcp_lean"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

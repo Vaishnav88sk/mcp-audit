@@ -1,6 +1,6 @@
 # How `mcp-lean` Calculates Every CLI Metric
 
-Every number printed by `mcp-lean` is deterministic and calculated directly in [`src/mcp_audit/scoring.py`](../src/mcp_audit/scoring.py). This guide walks through each formula with worked examples.
+Every number printed by `mcp-lean` is deterministic and calculated directly in [`src/mcp_lean/scoring.py`](../src/mcp_lean/scoring.py) and [`src/mcp_lean/lints.py`](../src/mcp_lean/lints.py). This guide walks through each formula with worked examples.
 
 ---
 

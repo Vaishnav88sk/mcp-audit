@@ -3,8 +3,8 @@ from __future__ import annotations
 from html import escape
 from importlib.resources import files
 
-from mcp_audit.exporter import build_reshapr_plan
-from mcp_audit.models import AuditReport, CompareReport
+from mcp_lean.exporter import build_reshapr_plan
+from mcp_lean.models import AuditReport, CompareReport
 
 GRADE_COLOR = {
     "A+": "#22c55e",
@@ -22,7 +22,7 @@ SEVERITY_COLOR = {
     "OK": "#4ade80",
 }
 
-BASE_CSS = files("mcp_audit.templates").joinpath("report.css").read_text(encoding="utf-8")
+BASE_CSS = files("mcp_lean.templates").joinpath("report.css").read_text(encoding="utf-8")
 
 
 def _bar_color(ratio: float) -> str:

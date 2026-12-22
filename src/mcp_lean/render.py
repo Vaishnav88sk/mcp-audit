@@ -7,13 +7,13 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
 
-from mcp_audit.exporter import (
+from mcp_lean.exporter import (
     build_litellm_suggestions,
     build_reshapr_blueprints,
     build_reshapr_plan,
 )
-from mcp_audit.lints import LintCode
-from mcp_audit.models import AuditReport, CompareReport
+from mcp_lean.lints import LintCode
+from mcp_lean.models import AuditReport, CompareReport
 
 SEVERITY_STYLE = {
     "CRITICAL": "bold red",

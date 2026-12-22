@@ -2,7 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/mcp-lean.svg)](https://pypi.org/project/mcp-lean/)
 [![Python](https://img.shields.io/pypi/pyversions/mcp-lean.svg)](https://pypi.org/project/mcp-lean/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Vaishnav88sk/mcp-audit/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Vaishnav88sk/mcp-lean/blob/main/LICENSE)
 
 **Lighthouse for MCP servers.** Audit any MCP server (**Streamable HTTP**, **stdio**, or IDE **`mcp.json`**) or API contract (**OpenAPI**, **GraphQL**, **gRPC/Protobuf**) for schema token bloat, LLM ergonomics, safety gaps, and API cost—with quantified improvement plans powered by **[reShapr](https://reshapr.io)**.
 
@@ -92,11 +92,11 @@ Pass `--suggest-reshapr` on any audit to see a finding-by-finding improvement br
 ## Development
 
 ```bash
-git clone https://github.com/Vaishnav88sk/mcp-audit.git && cd mcp-audit
+git clone https://github.com/Vaishnav88sk/mcp-lean.git && cd mcp-lean
 uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/ruff check src tests && .venv/bin/python -m pytest -v
 ```
 
 ## License
 
-Apache 2.0 — see [LICENSE](https://github.com/Vaishnav88sk/mcp-audit/blob/main/LICENSE).
+Apache 2.0 — see [LICENSE](https://github.com/Vaishnav88sk/mcp-lean/blob/main/LICENSE).

@@ -8,8 +8,8 @@ from pathlib import Path
 
 from rich.console import Console
 
-from mcp_audit import __version__
-from mcp_audit.auditor import (
+from mcp_lean import __version__
+from mcp_lean.auditor import (
     DEFAULT_PRICE_PER_1M_INPUT,
     DEFAULT_TURNS_PER_DAY,
     AuditReport,
@@ -20,8 +20,8 @@ from mcp_audit.auditor import (
     load_api_spec,
     load_mcp_config,
 )
-from mcp_audit.html_report import render_compare_html, render_report_html
-from mcp_audit.render import (
+from mcp_lean.html_report import render_compare_html, render_report_html
+from mcp_lean.render import (
     render_badge_markdown,
     render_compare_markdown,
     render_compare_rich,

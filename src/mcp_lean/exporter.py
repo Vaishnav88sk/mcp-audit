@@ -6,14 +6,14 @@ from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
 
-from mcp_audit.config import PROJECTION_SLIM_TARGET_TOKENS
-from mcp_audit.lints import LintCode
-from mcp_audit.models import AuditReport
+from mcp_lean.config import PROJECTION_SLIM_TARGET_TOKENS
+from mcp_lean.lints import LintCode
+from mcp_lean.models import AuditReport
 
 
 @lru_cache(maxsize=8)
 def _load_template(name: str) -> str:
-    return files("mcp_audit.templates").joinpath(name).read_text(encoding="utf-8")
+    return files("mcp_lean.templates").joinpath(name).read_text(encoding="utf-8")
 
 COMPLEXITY_LINTS = (
     LintCode.BLOAT_SCHEMA.value,

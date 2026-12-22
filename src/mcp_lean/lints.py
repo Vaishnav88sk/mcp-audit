@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from mcp_audit.config import (
+from mcp_lean.config import (
     ACTION_DISPATCH_PARAMS,
     ACTION_MUX_MIN_ENUM_ALONE,
     ACTION_MUX_MIN_ENUM_WITH_PARAMS,
@@ -39,7 +39,7 @@ from mcp_audit.config import (
     UUID_HEAVY_MIN_IDS,
     UUID_HEAVY_MIN_UUIDS,
 )
-from mcp_audit.models import ToolAudit
+from mcp_lean.models import ToolAudit
 
 
 class LintCode(str, Enum):

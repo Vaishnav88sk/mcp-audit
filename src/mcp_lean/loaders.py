@@ -11,9 +11,9 @@ from typing import Any
 import httpx
 import yaml
 
-from mcp_audit import __version__
-from mcp_audit.models import HTTP_METHODS
-from mcp_audit.spec_parsers import parse_graphql_sdl, parse_proto_spec
+from mcp_lean import __version__
+from mcp_lean.models import HTTP_METHODS
+from mcp_lean.spec_parsers import parse_graphql_sdl, parse_proto_spec
 
 
 def _parse_json_or_sse(resp: httpx.Response) -> dict[str, Any]:

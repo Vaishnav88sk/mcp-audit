@@ -21,7 +21,7 @@ jobs:
           uv venv --python 3.12
           uv pip install -e ".[dev]"
           TAG_VERSION="${GITHUB_REF_NAME#v}"
-          PKG_VERSION="$(uv run python -c 'import mcp_audit; print(mcp_audit.__version__)')"
+          PKG_VERSION="$(uv run python -c 'import mcp_lean; print(mcp_lean.__version__)')"
           if [[ "$TAG_VERSION" != "$PKG_VERSION" ]]; then
             echo "Error: tag $GITHUB_REF_NAME does not match __version__ ($PKG_VERSION)" >&2
             exit 1
