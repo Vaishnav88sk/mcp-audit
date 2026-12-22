@@ -9,9 +9,9 @@
 | Pillar | Max Points | What It Measures |
 |---|---:|---|
 | **Budget** | `30` | Total input schema tokens per turn (smooth curve from `≤400` to `60,000+`) plus per-tool token density (`avg > 250` tokens/tool) |
-| **Catalog** | `20` | Tool count / sprawl (`1–8` tools = `20/20`, smoothly tapering down to `0` at `110+` tools) |
-| **Ergonomics** | `30` | Schema complexity, parameter documentation, description clarity, `$schema`/whitespace noise, and naming/description ambiguity |
-| **Safety & Output** | `20` | Unbounded list/search endpoints (response context-bomb risk), MCP safety annotations (`readOnlyHint`, etc.), and imperative prompt steering |
+| **Catalog** | `20` | Tool count / sprawl (`1–8` tools = `20/20`, smoothly tapering down to `0` at `110+` tools) plus 1:1 REST/CRUD wrapper detection |
+| **Ergonomics** | `30` | Schema complexity, action multiplexers, UUID-heavy inputs, parameter docs, description clarity, `$schema`/whitespace noise, and naming/description ambiguity |
+| **Safety & Output** | `20` | Unbounded list/search endpoints (response context-bomb risk), MCP safety annotations (`readOnlyHint`, etc.), unguarded destructive operations, and imperative prompt steering |
 
 ### Grade Scale
 
@@ -33,7 +33,10 @@
 | Lint Code | Pillar | Trigger | Why It Matters |
 |---|---|---|---|
 | `BLOAT_CATALOG` | Catalog | Server exposes `>20` tools | Tool sprawl degrades LLM selection accuracy and inflates every turn |
+| `CRUD_WRAPPER` | Catalog | `≥3` resources each expose `≥3` CRUD verbs (`list`/`get`/`create`/`update`/`delete`) | 1:1 REST wrappers force multi-turn "web browser" loops instead of intent-driven tools |
 | `BLOAT_SCHEMA` | Ergonomics | Tool `≥500` tokens or `>10` params | Heavy parameter schemas waste tokens and increase argument errors |
+| `ACTION_MULTIPLEXER` | Ergonomics | Polymorphic `action`/`operation`/`command`/`method` enum (`≥4` values with `≥5` params, or `≥6` values) | Hides many sub-actions inside one fat union schema without reducing round-trips |
+| `UUID_HEAVY_INPUT` | Ergonomics | Tool requires `≥2` UUID params (`format: "uuid"` / `*_uuid`) or `≥3` opaque `*_id` params | Forces extra lookup turns and increases UUID copy/transcription errors |
 | `HUGE_ENUM` | Ergonomics | Enum with `>15` values | Giant enum lists burn prompt tokens on every turn |
 | `DEEP_NESTING` | Ergonomics | JSON Schema nesting depth `≥4` | Deeply nested objects are error-prone for LLMs to construct |
 | `MISSING_DESC` | Ergonomics | Empty tool description | LLM must guess the tool's purpose from its name alone |
@@ -43,6 +46,7 @@
 | `AMBIGUOUS_NAMES` | Ergonomics | Duplicate short tool names across servers | Causes cross-server collisions in multi-MCP gateways |
 | `OVERLAPPING_DESC` | Ergonomics | Duplicate descriptions across tools | Confuses the model when choosing between similar tools |
 | `UNBOUNDED_LIST` | Safety | Leading `list`/`search`/`find`/`query` tool missing pagination params | Risk of dumping massive raw JSON payloads into context |
+| `UNPROTECTED_DESTRUCTIVE` | Safety | Irreversible destructive tool (`destructiveHint: true` or `delete_*`/`purge_*`/`drop_*`/`wipe_*`) with no `confirm`/`dry_run` param or paired `request_*` tool | In autonomous/unattended agent runs (no client approval popup), a bad argument can trigger irreversible data loss |
 | `MISSING_ANNOTATIONS` | Safety | Missing MCP safety hints (`readOnlyHint`, `destructiveHint`, etc.) | Clients cannot distinguish safe reads from destructive writes |
 | `COERCIVE_DESC` | Safety | Imperative steering (`ALWAYS`, `MUST`, `NEVER`, etc.) | Tool-poisoning / prompt-hijacking smell in tool descriptions |
 | `EMPTY_CATALOG` | Global | Server exposes `0` tools | Indicates a broken or misconfigured MCP endpoint |

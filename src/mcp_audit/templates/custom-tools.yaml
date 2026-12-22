@@ -1,0 +1,18 @@
+# Example: shrink '{tool_name}' ({param_count} params, {schema_tokens:,} tokens -> ~85 tokens)
+apiVersion: reshapr.io/v1alpha1
+kind: CustomTools
+service:
+  name: {svc_name}
+  version: "{svc_ver}"
+customTools:
+  {short_name}_slim:
+    tool: "{short_name}"
+    description: "Task-focused wrapper for {short_name}."
+    input:
+      type: object
+      properties:
+{prop_lines}
+      required:
+{req_lines}
+    arguments:
+{arg_lines}

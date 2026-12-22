@@ -536,3 +536,215 @@ def test_graphql_and_proto_spec_audit(tmp_path: Path, capsys):
     assert "UNBOUNDED_LIST" in p_by_name["ListItems"]["findings"]
     assert p_by_name["GetItem"]["description"] == "Get one inventory item"
 
+
+def test_mcp_architecture_standard_lints_and_real_world_precision():
+    # 1. Client-side outputSchema must NOT inflate LLM input prompt token billing
+    base_tool = _slim_tool("get_status")
+    with_out_schema = {
+        **base_tool,
+        "outputSchema": {
+            "type": "object",
+            "properties": {f"field_{i}": {"type": "string", "description": "Client validation field"} for i in range(12)},
+        },
+    }
+    rep_base = audit_tools("http://localhost/mcp", "2026-07-28", {"name": "s"}, [base_tool])
+    rep_out = audit_tools("http://localhost/mcp", "2026-07-28", {"name": "s"}, [with_out_schema])
+    assert rep_out.total_bytes == rep_base.total_bytes
+    assert rep_out.total_tokens == rep_base.total_tokens
+
+    # 2. UUID_HEAVY_INPUT, ACTION_MULTIPLEXER, UNPROTECTED_DESTRUCTIVE (and zero-false-positive safe cases)
+    tools = [
+        # UUID-heavy: 3+ opaque *_id params
+        {
+            "name": "update_issue",
+            "description": "Update an issue state.",
+            "annotations": {"destructiveHint": False},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "workspace_id": {"type": "string", "description": "Workspace ID."},
+                    "project_id": {"type": "string", "description": "Project ID."},
+                    "state_id": {"type": "string", "description": "State ID."},
+                    "issue_id": {"type": "string", "description": "Issue ID."},
+                },
+            },
+        },
+        # UUID-heavy: 2+ explicit format: uuid params
+        {
+            "name": "assign_task",
+            "description": "Assign task to user.",
+            "annotations": {"destructiveHint": False},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_ref": {"type": "string", "format": "uuid", "description": "Task ref."},
+                    "assignee_ref": {"type": "string", "format": "uuid", "description": "Assignee ref."},
+                },
+            },
+        },
+        # Safe: single UUID lookup (e.g. payment/trace ID with no human slug)
+        {
+            "name": "get_payment",
+            "description": "Fetch payment by UUID.",
+            "annotations": {"readOnlyHint": True},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "payment_id": {"type": "string", "format": "uuid", "description": "Payment UUID."},
+                },
+            },
+        },
+        # Safe: human-readable key accepted alongside UUID
+        {
+            "name": "get_task",
+            "description": "Fetch task by key or UUID.",
+            "annotations": {"readOnlyHint": True},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_uuid": {"type": "string", "description": "Task UUID or human slug/key like PROJ-42."},
+                    "org_uuid": {"type": "string", "description": "Org UUID or human slug."},
+                },
+            },
+        },
+        # Polymorphic action multiplexer
+        {
+            "name": "manage_records",
+            "description": "Dispatch record actions.",
+            "annotations": {"destructiveHint": False},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "get", "create", "update", "delete"],
+                        "description": "Action to perform.",
+                    },
+                    "title": {"type": "string", "description": "Title."},
+                    "status": {"type": "string", "description": "Status."},
+                    "limit": {"type": "integer", "description": "Max items."},
+                    "payload": {"type": "object", "description": "Body."},
+                },
+            },
+        },
+        # Safe: search tool with 4 search modes (NOT an action multiplexer)
+        {
+            "name": "search_code",
+            "description": "Search repository code.",
+            "annotations": {"readOnlyHint": True},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Query string."},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["regex", "literal", "fuzzy", "semantic"],
+                        "description": "Search mode.",
+                    },
+                    "path": {"type": "string", "description": "Directory filter."},
+                    "limit": {"type": "integer", "description": "Max matches."},
+                    "case_sensitive": {"type": "boolean", "description": "Match case."},
+                },
+            },
+        },
+        # Unprotected irreversible destructive tool
+        {
+            "name": "delete_project",
+            "description": "Permanently delete a project.",
+            "annotations": {"destructiveHint": True},
+            "inputSchema": {
+                "type": "object",
+                "properties": {"project_slug": {"type": "string", "description": "Project slug."}},
+            },
+        },
+        # Safe: reversible remove_* operation (e.g. remove label/tag)
+        {
+            "name": "remove_label",
+            "description": "Remove a label from an issue.",
+            "annotations": {"idempotentHint": True},
+            "inputSchema": {
+                "type": "object",
+                "properties": {"label": {"type": "string", "description": "Label name."}},
+            },
+        },
+        # Protected destructive tool (confirm param)
+        {
+            "name": "purge_logs",
+            "description": "Purge audit logs.",
+            "annotations": {"destructiveHint": True},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope": {"type": "string", "description": "Log scope."},
+                    "confirm": {"type": "boolean", "description": "Must be true to execute."},
+                },
+            },
+        },
+        # Protected 2-stage handshake (request_* + delete_*)
+        {
+            "name": "request_delete_workspace",
+            "description": "Prepare workspace deletion preview.",
+            "annotations": {"readOnlyHint": True},
+            "inputSchema": {
+                "type": "object",
+                "properties": {"slug": {"type": "string", "description": "Workspace slug."}},
+            },
+        },
+        {
+            "name": "delete_workspace",
+            "description": "Execute workspace deletion.",
+            "annotations": {"destructiveHint": True},
+            "inputSchema": {
+                "type": "object",
+                "properties": {"slug": {"type": "string", "description": "Workspace slug."}},
+            },
+        },
+    ]
+
+    rep = audit_tools("http://localhost/mcp", "2026-07-28", {"name": "mixed"}, tools)
+    by_name = {t.name: t for t in rep.tools}
+
+    assert "UUID_HEAVY_INPUT" in by_name["update_issue"].findings
+    assert "UUID_HEAVY_INPUT" in by_name["assign_task"].findings
+    assert "UUID_HEAVY_INPUT" not in by_name["get_payment"].findings
+    assert "UUID_HEAVY_INPUT" not in by_name["get_task"].findings
+
+    assert "ACTION_MULTIPLEXER" in by_name["manage_records"].findings
+    assert "ACTION_MULTIPLEXER" not in by_name["search_code"].findings
+
+    assert "UNPROTECTED_DESTRUCTIVE" in by_name["delete_project"].findings
+    assert "UNPROTECTED_DESTRUCTIVE" not in by_name["remove_label"].findings
+    assert "UNPROTECTED_DESTRUCTIVE" not in by_name["purge_logs"].findings
+    assert "UNPROTECTED_DESTRUCTIVE" not in by_name["request_delete_workspace"].findings
+    assert "UNPROTECTED_DESTRUCTIVE" not in by_name["delete_workspace"].findings
+
+    plan = build_reshapr_plan(rep)
+    findings_in_plan = {r.finding for r in plan}
+    assert "UUID_HEAVY_INPUT" in findings_in_plan
+    assert "BLOAT_SCHEMA / COMPLEXITY" in findings_in_plan
+    assert "SAFETY & GOVERNANCE" in findings_in_plan
+
+
+def test_crud_wrapper_detection_and_reshapr_recommendation():
+    crud_tools = []
+    for res in ("issues", "projects", "labels"):
+        for verb in ("list", "get", "create", "update"):
+            crud_tools.append(_slim_tool(f"{verb}_{res}"))
+
+    rep = audit_tools("http://localhost/mcp", "2026-07-28", {"name": "rest-wrapper"}, crud_tools)
+    assert "CRUD_WRAPPER" in rep.servers[0].findings
+    plan = build_reshapr_plan(rep)
+    assert any(r.finding == "CRUD_WRAPPER" for r in plan)
+
+    # Non-CRUD intent-driven catalog should NOT trigger CRUD_WRAPPER
+    intent_tools = [
+        _slim_tool("start_work"),
+        _slim_tool("orient_workspace"),
+        _slim_tool("search_records"),
+        _slim_tool("correlate_alert"),
+        _slim_tool("post_update"),
+    ]
+    rep_clean = audit_tools("http://localhost/mcp", "2026-07-28", {"name": "intent"}, intent_tools)
+    assert "CRUD_WRAPPER" not in rep_clean.servers[0].findings
+
+

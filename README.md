@@ -84,7 +84,7 @@ Pass `--suggest-reshapr` on any audit to see a finding-by-finding improvement br
 ## Documentation
 
 - **[How Calculations Work](./docs/calculations.md)** — exact formulas & worked examples for tokens, 4-pillar scores, visual bars, API cost, and projected savings
-- **[Grading, Lints & Cost Model](./docs/grading.md)** — 4-pillar 100-point rubric, all 14 lint codes, uncached vs. cached API cost formula, and projection rules
+- **[Grading, Lints & Cost Model](./docs/grading.md)** — 4-pillar 100-point rubric, all 18 lint codes, uncached vs. cached API cost formula, and projection rules
 - **[CLI & CI Reference](./docs/cli.md)** — all flags, exit codes, `--html` / `--badge` / `--compare` examples, and GitHub Actions setup
 
 ---

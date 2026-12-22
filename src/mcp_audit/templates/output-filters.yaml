@@ -1,0 +1,8 @@
+# Example: compact + TOON response filtering (typically -40% to -60% payload tokens)
+apiVersion: reshapr.io/v1alpha1
+kind: ToolsOutputFilters
+service:
+  name: {svc_name}
+  version: "{svc_ver}"
+filters:
+{filter_blocks}

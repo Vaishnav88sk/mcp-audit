@@ -7,12 +7,13 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
 
-from mcp_audit.auditor import AuditReport, CompareReport
 from mcp_audit.exporter import (
     build_litellm_suggestions,
     build_reshapr_blueprints,
     build_reshapr_plan,
 )
+from mcp_audit.lints import LintCode
+from mcp_audit.models import AuditReport, CompareReport
 
 SEVERITY_STYLE = {
     "CRITICAL": "bold red",
@@ -78,18 +79,19 @@ def render_report_rich(
             f"Save ~${p.projected_monthly_savings_usd:,.0f}/mo)"
         )
     elif report.total_tools > 0:
-        has_unbounded = any("UNBOUNDED_LIST" in t.findings for t in report.tools)
-        has_missing_ann = any("MISSING_ANNOTATIONS" in t.findings for t in report.tools)
+        has_unbounded = any(LintCode.UNBOUNDED_LIST.value in t.findings for t in report.tools)
+        has_missing_ann = any(LintCode.MISSING_ANNOTATIONS.value in t.findings for t in report.tools)
+        has_unprotected_dest = any(LintCode.UNPROTECTED_DESTRUCTIVE.value in t.findings for t in report.tools)
         if report.grade == "A+" and not any(t.findings for t in report.tools):
             proj_line = (
                 "\n[bold green]Already lean (A+)![/bold green] "
                 "Production-ready schema hygiene, safety hints, and token budget."
             )
-        elif has_unbounded or has_missing_ann:
+        elif has_unbounded or has_missing_ann or has_unprotected_dest:
             fixes: list[str] = []
             if has_unbounded:
                 fixes.append("TOON output filters for unbounded responses")
-            if has_missing_ann:
+            if has_missing_ann or has_unprotected_dest:
                 fixes.append("governance & safety guardrails")
             proj_line = (
                 f"\n[bold cyan]reShapr Tip:[/bold cyan] Input schemas are compact, "
@@ -303,8 +305,9 @@ def render_report_markdown(report: AuditReport, top_n: int) -> str:
     elif report.grade == "A+" and report.total_tools > 0 and not any(t.findings for t in report.tools):
         lines.append("- **Status:** Already lean (**A+**) — production-ready schema hygiene and safety controls.")
     elif report.total_tools > 0 and (
-        any("UNBOUNDED_LIST" in t.findings for t in report.tools)
-        or any("MISSING_ANNOTATIONS" in t.findings for t in report.tools)
+        any(LintCode.UNBOUNDED_LIST.value in t.findings for t in report.tools)
+        or any(LintCode.MISSING_ANNOTATIONS.value in t.findings for t in report.tools)
+        or any(LintCode.UNPROTECTED_DESTRUCTIVE.value in t.findings for t in report.tools)
     ):
         lines.append(
             "- **reShapr Tip:** Input schemas are compact, but unbounded responses or missing safety controls remain — "

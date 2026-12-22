@@ -15,6 +15,8 @@ serialized = json.dumps(
 )
 ```
 
+*(Note: MCP `outputSchema` is validated client-side and is not part of standard OpenAI/Anthropic/Gemini tool declarations, so it is excluded from LLM prompt token billing.)*
+
 - **Schema Bytes:** `len(serialized.encode("utf-8"))`
 - **Schema Tokens:** `len(tiktoken.get_encoding("o200k_base").encode(serialized))`
 - **Catalog Totals:** Sum of `schema_bytes` and `schema_tokens` across all exposed tools.
@@ -83,6 +85,8 @@ Smooth piecewise-linear interpolation based on total tool count:
 | `50` | `4` |
 | `≥ 110` | `0` |
 
+**1:1 CRUD wrapper penalty:** If any server triggers `CRUD_WRAPPER` (`≥3` resources each exposing `≥3` CRUD verbs), subtract `3` points (clamped to `[0, 20]`).
+
 ### Pillar 3 — Ergonomics (`0–30`)
 Starts at `30`, then subtracts capped penalties:
 
@@ -91,6 +95,8 @@ Starts at `30`, then subtracts capped penalties:
 | `BLOAT_SCHEMA` (`≥500` tokens or `>10` params) | `-4` per tool | `-10` |
 | `HUGE_ENUM` (`enum > 15` values) | `-3` per tool | `-6` |
 | `DEEP_NESTING` (`depth ≥ 4`) | `-3` per tool | `-6` |
+| `ACTION_MULTIPLEXER` (polymorphic `action`/`operation`/`command` enum dispatcher) | `-3` per tool | `-6` |
+| `UUID_HEAVY_INPUT` (`≥2` UUID params or `≥3` opaque `*_id` params) | `-2` per tool | `-6` |
 | `MISSING_DESC` (empty description) | `-2` per tool | `-6` |
 | `LONG_DESC` (`>300` chars) | `-2` per tool | `-6` |
 | `MISSING_PARAM_DESC` (any param missing `description`) | `-2` per tool | `-6` |
@@ -104,6 +110,7 @@ Starts at `20`, then subtracts capped penalties:
 | Finding | Penalty | Cap |
 |---|---|---:|
 | `UNBOUNDED_LIST` (leading `list`/`search`/`find`/`query`/`get_all` without pagination param) | `-3` per tool | `-8` |
+| `UNPROTECTED_DESTRUCTIVE` (irreversible destructive tool without `confirm`/`dry_run` param or `request_*` sibling) | `-2` per tool | `-4` |
 | `MISSING_ANNOTATIONS` (no `readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint`) | `max(2, round((missing / total_tools) * 6))` | `-6` |
 | `COERCIVE_DESC` (`ALWAYS`, `NEVER`, `MUST`, `CRITICAL`, `MANDATORY`, or prompt-override phrases) | `-2` per tool | `-6` |
 

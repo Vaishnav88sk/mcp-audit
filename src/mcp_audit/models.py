@@ -1,50 +1,37 @@
+"""Core data models returned by audits and before/after comparisons."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
 
-DEFAULT_PRICE_PER_1M_INPUT = 4.00
-DEFAULT_TURNS_PER_DAY = 10_000
-DEFAULT_CONTEXT_WINDOW = 200_000
-PROMPT_CACHE_DISCOUNT = 0.90
+# Re-export public defaults from config.py for backwards compatibility.
+from mcp_audit.config import (
+    DEFAULT_CONTEXT_WINDOW,
+    DEFAULT_PRICE_PER_1M_INPUT,
+    DEFAULT_TURNS_PER_DAY,
+    HTTP_METHODS,
+    LIST_TOOL_WORDS,
+    MODEL_PRICES_PER_1M,
+    PAGINATION_PARAMS,
+    PROMPT_CACHE_DISCOUNT,
+)
 
-MODEL_PRICES_PER_1M: dict[str, float] = {
-    "GPT-6.3 Astra": 8.00,
-    "Claude Fable 5.2": 8.00,
-    "Claude Opus 5.5": 4.00,
-    "Gemini 4 Neon": 3.00,
-    "Grok 4.7": 2.00,
-    "DeepSeek V4 Pro": 0.66,
-}
-
-HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
-
-LIST_TOOL_WORDS = {"list", "search", "find", "query"}
-PAGINATION_PARAMS = {
-    "limit",
-    "page",
-    "pagesize",
-    "page_size",
-    "perpage",
-    "per_page",
-    "offset",
-    "cursor",
-    "top",
-    "maxresults",
-    "max_results",
-    "count",
-    "size",
-    "first",
-    "last",
-    "take",
-    "skip",
-    "after",
-    "before",
-    "nexttoken",
-    "next_token",
-    "pagetoken",
-    "page_token",
-}
+__all__ = [
+    "AuditReport",
+    "CompareReport",
+    "DEFAULT_CONTEXT_WINDOW",
+    "DEFAULT_PRICE_PER_1M_INPUT",
+    "DEFAULT_TURNS_PER_DAY",
+    "HTTP_METHODS",
+    "LIST_TOOL_WORDS",
+    "MODEL_PRICES_PER_1M",
+    "PAGINATION_PARAMS",
+    "PROMPT_CACHE_DISCOUNT",
+    "ReshaprProjection",
+    "ServerAudit",
+    "ToolAudit",
+]
 
 
 @dataclass
