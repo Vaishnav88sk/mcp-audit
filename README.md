@@ -13,7 +13,7 @@
 Every MCP tool definition gets injected into your LLM prompt on **every single turn**.
 
 - Bloated catalogs quietly burn thousands of tokens per turn and degrade tool selection.
-- Undocumented params, `$schema` noise, coercive prompts, and unbounded list tools hurt reliability and blow up runtime context.
+- 1:1 REST/CRUD wrappers, polymorphic action multiplexers, UUID-heavy inputs, undocumented params, `$schema` noise, coercive prompts, unguarded destructive ops, and unbounded list tools hurt reliability and blow up runtime context.
 - `mcp-lean` scores your MCP setup across **4 transparent pillars** (`Budget`, `Catalog`, `Ergonomics`, `Safety`), shows **context window %** alongside **uncached vs. 90%-cached API cost**, and explains how to fix every issue—pure read-only inspection, zero server changes.
 
 ---
@@ -96,6 +96,8 @@ git clone https://github.com/Vaishnav88sk/mcp-lean.git && cd mcp-lean
 uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/ruff check src tests && .venv/bin/python -m pytest -v
 ```
+
+Key modules under `src/mcp_lean/`: `config.py` (thresholds & prices), `lints.py` (18 static rules), `scoring.py` (4-pillar math & projections), `loaders.py` / `spec_parsers.py` (HTTP, stdio, `mcp.json`, OpenAPI/GraphQL/gRPC), `exporter.py` + `templates/` (reShapr YAML blueprints & report CSS), and `render.py` / `html_report.py`.
 
 ## License
 

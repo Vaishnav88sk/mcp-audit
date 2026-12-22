@@ -1,12 +1,12 @@
 # How `mcp-lean` Calculates Every CLI Metric
 
-Every number printed by `mcp-lean` is deterministic and calculated directly in [`src/mcp_lean/scoring.py`](../src/mcp_lean/scoring.py) and [`src/mcp_lean/lints.py`](../src/mcp_lean/lints.py). This guide walks through each formula with worked examples.
+Every number printed by `mcp-lean` is deterministic and calculated directly in [`src/mcp_lean/scoring.py`](../src/mcp_lean/scoring.py), [`src/mcp_lean/lints.py`](../src/mcp_lean/lints.py), and [`src/mcp_lean/config.py`](../src/mcp_lean/config.py). This guide walks through each formula with worked examples.
 
 ---
 
 ## 1. Schema Bytes & Tokens / Turn
 
-For each tool returned by the MCP server (or converted from an OpenAPI operation), `mcp-lean` builds the exact compact JSON object sent to an LLM:
+For each tool returned by the MCP server (or converted from an OpenAPI, GraphQL, or gRPC/Protobuf spec), `mcp-lean` builds the exact compact JSON object sent to an LLM:
 
 ```python
 serialized = json.dumps(
@@ -189,7 +189,7 @@ Context %:  (247 / 200,000) * 100                  = 0.12% of 200k context
 Shown only when input-schema bloat is meaningful:
 1. Skipped if `total_tokens <= 0` or if the server is already lean (`score >= 85` and `total_tokens < 1,000`).
 2. For each tool on a server, estimate slimmed schema tokens:
-   - If `BLOAT_SCHEMA`, `HUGE_ENUM`, or `DEEP_NESTING`: `min(schema_tokens, 95)`
+   - If `BLOAT_SCHEMA`, `HUGE_ENUM`, `DEEP_NESTING`, or `ACTION_MULTIPLEXER`: `min(schema_tokens, 95)`
    - Else if `LONG_DESC`: `max(40, schema_tokens - min(60, int(schema_tokens * 0.35)))`
    - Else: unchanged (`schema_tokens`)
 3. If a server exposes `> 15` tools, project operation scoping to `8` tools using the server's **average** slimmed token size (`round(avg_slimmed * 8)`). Otherwise keep all tools.

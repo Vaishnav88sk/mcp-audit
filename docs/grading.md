@@ -1,6 +1,6 @@
 # Grading, Lints & Cost Model
 
-`mcp-lean` scores any MCP server or OpenAPI spec from **0 to 100** (`A+` to `F`) across **4 transparent pillars**.
+`mcp-lean` scores any MCP server or API spec (OpenAPI, GraphQL, gRPC/Protobuf) from **0 to 100** (`A+` to `F`) across **4 transparent pillars**.
 
 ---
 
@@ -62,7 +62,7 @@ Monthly API Cost = (Schema Tokens × Turns/Day × 30 / 1,000,000) × Price per 1
 ```
 
 - **Default assumption:** `10,000` turns/day (production agent scale), **uncached** API input rates.
-- **Prompt caching:** Providers typically discount cached repeated tool schemas by **~90%** (shown per model inside `--html` reports).
+- **Prompt caching:** Providers typically discount cached repeated tool schemas by **~90%** (shown per model in terminal, Markdown, JSON, and `--html` reports).
 - **Custom volume / rate:** Adjust anytime with `--turns-per-day <N>` and `--price-per-1m <USD>`.
 
 ### Built-In Reference Models (Standard Input Rates)
@@ -82,7 +82,7 @@ Monthly API Cost = (Schema Tokens × Turns/Day × 30 / 1,000,000) × Price per 1
 
 `mcp-lean` only shows **input token & dollar savings projections** when bloat is genuinely meaningful (`≥200` tokens saved and `≥20%` reduction; skipped on already-lean `<1,000`-token `A`/`A+` servers).
 
-When input schemas are already small but runtime risks exist (`UNBOUNDED_LIST` or `MISSING_ANNOTATIONS`), `mcp-lean` instead highlights **[reShapr](https://reshapr.io)** runtime improvements:
+When input schemas are already small but runtime risks exist (`UNBOUNDED_LIST`, `MISSING_ANNOTATIONS`, or `UNPROTECTED_DESTRUCTIVE`), `mcp-lean` instead highlights **[reShapr](https://reshapr.io)** runtime improvements:
 - **`ToolsOutputFilters` (TOON):** Compacts and TOON-encodes repeating JSON payloads (`~40–60%` smaller live responses, zero backend rewrite).
 - **`CustomTools`:** Replaces bloated or messy schemas with slim, task-focused wrappers.
 - **MCP Runtime Governance:** Centralized OAuth/API keys, quotas, rate limits, and clean tool metadata.

@@ -31,7 +31,7 @@ uvx mcp-lean --config ~/.cursor/mcp.json
 ```
 
 ### 5. Compare Before vs. After (`--compare`)
-Works with any combination of HTTP endpoints, OpenAPI specs, or `stdio:<cmd>` targets:
+Works with any combination of HTTP endpoints, API specs (OpenAPI, GraphQL, gRPC/Protobuf), or `stdio:<cmd>` targets:
 ```bash
 uvx mcp-lean --compare \
   https://mcp.context7.com/mcp \
