@@ -1,0 +1,23 @@
+# Leading comment should be stripped
+enum Priority {
+  "Low priority"
+  LOW
+  HIGH
+}
+
+input TreeFilter {
+  "Filter by priority"
+  priority: Priority = HIGH
+  children: [TreeFilter!]
+}
+
+type Query {
+  # Ignored comment
+  """Search tree nodes."""
+  searchNodes(filter: TreeFilter @deprecated(reason: "none"), limit: Int = 10): [String]
+}
+
+extend type Mutation {
+  "Reset tree state."
+  resetTree(confirm: Boolean!): Boolean
+}

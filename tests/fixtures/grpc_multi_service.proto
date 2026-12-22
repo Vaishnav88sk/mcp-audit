@@ -1,0 +1,27 @@
+syntax = "proto3";
+package acme.billing.v1;
+
+/* Block comment should be ignored */
+message CreateInvoiceRequest {
+  message LineItem {
+    string sku = 1;
+  }
+  // Customer account slug
+  string customer_slug = 1;
+  // Extra key/value metadata
+  map<string, string> metadata = 2;
+  repeated LineItem lines = 3;
+  CreateInvoiceRequest parent = 4;
+}
+
+message Empty {}
+
+service BillingAdmin {
+  // Create a new invoice
+  rpc CreateInvoice(CreateInvoiceRequest) returns (Empty);
+}
+
+service BillingStream {
+  // Watch billing events
+  rpc WatchEvents(stream Empty) returns (stream Empty);
+}
